@@ -1,9 +1,9 @@
 class_name PatternRowToast
 extends Control
 
-const SLIDE_IN_SEC := 0.24
-const HOLD_SEC := 0.52
-const FADE_OUT_SEC := 0.36
+const SLIDE_IN_SEC := 0.48
+const HOLD_SEC := 1.04
+const FADE_OUT_SEC := 0.72
 const SLIDE_OFFSET := 42.0
 const ROW_GAP := 10.0
 

@@ -13,10 +13,11 @@ const CHALLENGE_ORB_BACKGROUND_SHADER: Shader = preload("res://assets/shaders/ch
 @onready var challenge_orb_label: Label = %ChallengeOrbLabel
 @onready var challenge_orb_title_wrap: VBoxContainer = %ChallengeOrbTitleWrap
 @onready var challenge_orb_title_underline: ColorRect = %ChallengeOrbTitleUnderline
+var _title_marking_nodes: Array[CanvasItem] = []
 @onready var board_column: VBoxContainer = %BoardColumn
 @onready var stats_bar: PanelContainer = %StatsBar
 @onready var grid_board: Control = %GridBoard
-@onready var board_backdrop: NinePatchRect = %BoardBackdrop
+@onready var board_backdrop: Panel = %BoardBackdrop
 @onready var board_margin: MarginContainer = %BoardMargin
 @onready var power_dock: Control = %PowerDock
 @onready var power_bar: HBoxContainer = %PowerBar
@@ -24,6 +25,7 @@ const CHALLENGE_ORB_BACKGROUND_SHADER: Shader = preload("res://assets/shaders/ch
 @onready var power_hint_label: Label = %PowerHintLabel
 @onready var cancel_power_btn: Button = %CancelPowerBtn
 @onready var background: ColorRect = $Background
+@onready var back_btn: Button = $Margin/VBox/Header/TopRow/Back
 
 const ACTIVATABLE_POWERS: Array[String] = [
 	"chooseNumber", "switchAnywhere", "setAnyNumber", "switchRows"
@@ -81,10 +83,9 @@ const SWAP_DIE_SIZE := 78
 @onready var restart_btn: Button = %RestartBtn
 @onready var modal_restart_confirm: Control = %ModalRestartConfirm
 @onready var restart_title: Label = %RestartTitle
-@onready var restart_body: Label = %RestartBody
-@onready var restart_hearts: Label = %RestartHearts
 
 var session: RunSession
+var _game_tutorial: GameTutorial
 var _last_click_time: int = 0
 var _last_click_cell: Vector2i = Vector2i(-1, -1)
 var _click_timer: Timer
@@ -105,8 +106,8 @@ const REF_BOARD_SIZE := 501.0
 const REF_POWERUP_DIE := 58.0
 const REF_POWER_NAME_H := 22.0
 const POWER_CHIP_SCALE := 1.4
-const REF_DIE_CELL := 87.0
-const ROW_LOCK_DIE_STAGGER_SEC := 0.075
+const REF_DIE_CELL := 79.0
+const ROW_LOCK_DIE_STAGGER_SEC := 0.15
 const POWER_FLY_APPEAR_SEC := 0.22
 const POWER_FLY_HOLD_SEC := 0.12
 const POWER_FLY_TRAVEL_SEC := 0.48
@@ -115,10 +116,12 @@ const POWER_FLY_STAGGER_SEC := 0.14
 const DICE_SHUTTER_SFX: AudioStream = preload("res://assets/sfx/dice_shutter.mp3")
 const DICE_COMPLETE_DING_SFX: AudioStream = preload("res://assets/sfx/dice_complete_ding.mp3")
 const RESTART_LEVEL_ICON: Texture2D = preload("res://assets/textures/restart_level.svg")
-const REF_GRID_SEP := 6.0
-const REF_BOARD_INSET := 21.0
+const REF_GRID_SEP := 16.0
+const REF_BOARD_INSET := 18.0
 const REF_POWER_BAR_SEP := 10.0
 const REF_POWER_DOCK_PAD := 6.0
+## Space between the cream board bottom and the power-slot row.
+const REF_BOARD_POWER_GAP := 22.0
 const REF_POWER_HINT_H := 48.0
 const REF_POWER_HINT_SEP := 8.0
 
@@ -137,13 +140,16 @@ var _eye_cursor: ImageTexture
 enum LevelUpView { FULL, PEEK }
 var _level_up_view: LevelUpView = LevelUpView.FULL
 
-const CHALLENGE_ORB_TITLE_COLOR := Color(0.12, 0.16, 0.24, 1)
+const CHALLENGE_ORB_TITLE_COLOR := Color("#F5EBD5")
+const BOARD_CREAM := Color("#F5EBD5")
+const BOARD_INK := Color("#3A241C")
 const CHALLENGE_ORB_TITLE_UNDERLINE_H := 2.0
 const CHALLENGE_ORB_TITLE_UNDERLINE_HOVER_H := 3.0
 
 const STATS_BAR_WHITE_BG := Color(0.96, 0.97, 0.99, 1)
 const STATS_BAR_WHITE_BORDER := Color(0.84, 0.87, 0.92, 1)
-const LEVEL_NORMAL_FONT_SIZE := 23
+const LEVEL_NORMAL_FONT_SIZE := 24
+const DIE_TEXT_COLOR := Color(0.05, 0.06, 0.08, 1)
 const LEVEL_FINAL_FONT_SIZE := 34
 const LEVEL_FINAL_SLANT_RAD := -0.14
 const LEVEL_FINAL_COLOR := Color(0.58, 0.1, 0.14, 1)
@@ -155,6 +161,10 @@ const STAT_REVEAL_GAP_SEC := 0.12
 
 var _stats_bar_style: StyleBoxFlat
 var _stats_bar_tween: Tween
+var _stats_font: int = LEVEL_NORMAL_FONT_SIZE
+var _power_rail: ColorRect
+var _rail_layout_tries: int = 0
+var _slot_tex_cache: Dictionary = {}
 var _level8_entrance_shake_played: bool = false
 var _level_label_shake_tween: Tween
 var _last_stats_level: int = 0
@@ -221,9 +231,11 @@ func _ready() -> void:
 	_setup_pattern_toast_layer()
 	_setup_challenge_orb_background()
 	_setup_challenge_orb_title_hover()
+	_setup_challenge_title_markings()
 	_setup_level_up_peek()
 	_setup_pixel_icons()
 	_setup_stats_bar_style()
+	_setup_power_rail()
 	if not DevCheats.unlock_state_changed.is_connected(_on_dev_cheats_unlock_changed):
 		DevCheats.unlock_state_changed.connect(_on_dev_cheats_unlock_changed)
 	_setup_dev_cheats()
@@ -241,11 +253,13 @@ func _begin_run() -> void:
 	if grid_container == null:
 		push_error("Game: %Grid node missing — cannot start run")
 		return
+	if GameState.demo_mode:
+		GameState.reset_tournament()
 	if GameState.is_championship_run():
 		_start_tournament_match()
 	else:
 		var challenge_orb_id := GameState.selected_challenge_orb_id
-		if challenge_orb_id.is_empty():
+		if challenge_orb_id.is_empty() or not GameState.is_orb_playable(challenge_orb_id):
 			challenge_orb_id = "vanilla"
 		session.start_challenge_orb_run(challenge_orb_id)
 	_refresh_ui()
@@ -264,10 +278,11 @@ func _begin_run() -> void:
 			grid_container.get_child_count(),
 		]
 	)
+	_maybe_start_game_tutorial()
 
 
 func _setup_pixel_icons() -> void:
-	PixelIconArt.apply_texture_rect(hearts_icon, "heart", 18)
+	PixelIconArt.apply_texture_rect(hearts_icon, "heart", 22)
 	if restart_btn != null:
 		restart_btn.text = ""
 		restart_btn.icon = RESTART_LEVEL_ICON
@@ -434,16 +449,11 @@ func _refresh_ui() -> void:
 			match_no,
 			opp.get("name", "Opponent"),
 		]
-		challenge_orb_title_wrap.tooltip_text = str(opp.get("description", ""))
+		challenge_orb_title_wrap.tooltip_text = ""
 	else:
 		var challenge_orb: Dictionary = GameData.get_challenge_orb(session.challenge_orb_id)
 		challenge_orb_label.text = str(challenge_orb.get("name", "Alea"))
-		var subtitle: String = str(challenge_orb.get("subtitle", ""))
-		var description: String = str(challenge_orb.get("description", ""))
-		if subtitle.is_empty():
-			challenge_orb_title_wrap.tooltip_text = description
-		else:
-			challenge_orb_title_wrap.tooltip_text = "%s\n\n%s" % [subtitle, description]
+		challenge_orb_title_wrap.tooltip_text = ""
 	call_deferred("_layout_challenge_orb_title_underline")
 	if background:
 		_update_challenge_orb_background_color()
@@ -465,6 +475,10 @@ func _refresh_ui() -> void:
 	_update_power_hint()
 	call_deferred("_layout_power_dock")
 	_update_modals()
+	if _tutorial_active() or (
+		_game_tutorial != null and is_instance_valid(_game_tutorial)
+	):
+		_game_tutorial.on_session_changed()
 	if _dev_panel != null:
 		_dev_panel.refresh_for_session()
 
@@ -520,15 +534,79 @@ func _on_viewport_size_changed() -> void:
 
 
 func _layout_challenge_orb_title_underline() -> void:
-	if challenge_orb_label == null or challenge_orb_title_underline == null:
+	# Underline replaced by side markings; keep for compatibility.
+	if challenge_orb_title_underline != null:
+		challenge_orb_title_underline.visible = false
+
+
+func _setup_challenge_title_markings() -> void:
+	if challenge_orb_label == null or challenge_orb_title_wrap == null:
 		return
-	var text_w: float = challenge_orb_label.get_minimum_size().x
-	if text_w < 8.0:
-		text_w = challenge_orb_label.size.x
-	challenge_orb_title_underline.custom_minimum_size = Vector2(
-		maxf(text_w, 8.0),
-		CHALLENGE_ORB_TITLE_UNDERLINE_HOVER_H if _challenge_orb_title_hovered else CHALLENGE_ORB_TITLE_UNDERLINE_H
-	)
+	if challenge_orb_title_underline != null:
+		challenge_orb_title_underline.visible = false
+	challenge_orb_label.add_theme_font_size_override("font_size", 64)
+	challenge_orb_label.add_theme_color_override("font_color", BOARD_CREAM)
+	challenge_orb_label.remove_theme_color_override("font_shadow_color")
+	challenge_orb_label.add_theme_constant_override("shadow_offset_x", 0)
+	challenge_orb_label.add_theme_constant_override("shadow_offset_y", 0)
+	if challenge_orb_title_wrap.has_meta("title_markings_ready"):
+		_set_title_marking_color(BOARD_CREAM)
+		return
+	challenge_orb_title_wrap.set_meta("title_markings_ready", true)
+	var row := HBoxContainer.new()
+	row.name = "TitleMarkingRow"
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 12)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var label_parent: Node = challenge_orb_label.get_parent()
+	var label_index: int = challenge_orb_label.get_index()
+	label_parent.add_child(row)
+	label_parent.move_child(row, label_index)
+	challenge_orb_label.reparent(row)
+	var left := _make_title_side_marking(BOARD_CREAM)
+	var right := _make_title_side_marking(BOARD_CREAM)
+	row.add_child(left)
+	row.move_child(left, 0)
+	row.add_child(right)
+	_set_title_marking_color(BOARD_CREAM)
+
+
+func _make_title_side_marking(cream: Color) -> HBoxContainer:
+	# star — line — star, matching the Alea title flourish.
+	var mark := HBoxContainer.new()
+	mark.add_theme_constant_override("separation", 4)
+	mark.alignment = BoxContainer.ALIGNMENT_CENTER
+	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mark.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	for i in 3:
+		if i == 1:
+			var line := ColorRect.new()
+			line.custom_minimum_size = Vector2(52, 3)
+			line.color = cream
+			line.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			mark.add_child(line)
+			_title_marking_nodes.append(line)
+		else:
+			var star := Label.new()
+			star.text = "+"
+			star.add_theme_font_size_override("font_size", 18)
+			star.add_theme_color_override("font_color", cream)
+			star.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			star.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			mark.add_child(star)
+			_title_marking_nodes.append(star)
+	return mark
+
+
+func _set_title_marking_color(color: Color) -> void:
+	for node in _title_marking_nodes:
+		if node == null or not is_instance_valid(node):
+			continue
+		if node is ColorRect:
+			(node as ColorRect).color = color
+		elif node is Label:
+			(node as Label).add_theme_color_override("font_color", color)
 
 
 func _setup_challenge_orb_title_hover() -> void:
@@ -552,17 +630,11 @@ func _set_challenge_orb_title_highlight(hovering: bool) -> void:
 	_challenge_orb_title_hovered = hovering
 	if challenge_orb_label == null:
 		return
-	if hovering:
-		var accent: Color = GameData.get_challenge_orb_color(
-			session.challenge_orb_id if session != null else GameState.selected_challenge_orb_id
-		)
-		challenge_orb_label.add_theme_color_override("font_color", accent.darkened(0.12))
-		if challenge_orb_title_underline != null:
-			challenge_orb_title_underline.color = accent.darkened(0.08)
-	else:
-		challenge_orb_label.add_theme_color_override("font_color", CHALLENGE_ORB_TITLE_COLOR)
-		if challenge_orb_title_underline != null:
-			challenge_orb_title_underline.color = CHALLENGE_ORB_TITLE_COLOR
+	var cream: Color = BOARD_CREAM
+	var ink: Color = BOARD_INK
+	var title_color: Color = ink if hovering else cream
+	challenge_orb_label.add_theme_color_override("font_color", title_color)
+	_set_title_marking_color(title_color)
 	call_deferred("_layout_challenge_orb_title_underline")
 
 
@@ -667,11 +739,14 @@ func _layout_boards() -> void:
 	var board_inset: int = maxi(8, int(round(REF_BOARD_INSET * layout_scale)))
 	var power_bar_sep: int = maxi(4, int(round(REF_POWER_BAR_SEP * layout_scale)))
 	var dock_pad: int = maxi(4, int(round(REF_POWER_DOCK_PAD * layout_scale)))
+	var board_power_gap: int = maxi(12, int(round(REF_BOARD_POWER_GAP * layout_scale)))
 	_power_chip_size = maxi(32, int(round(REF_POWERUP_DIE * POWER_CHIP_SCALE * layout_scale)))
 	var power_h: int = _compute_power_dock_height(layout_scale, dock_pad)
 
 	if board_column:
 		board_column.custom_minimum_size = Vector2(board_px, 0)
+		# Keep stats glued to the board; gap only before the power slots.
+		board_column.add_theme_constant_override("separation", 0)
 	if stats_bar:
 		stats_bar.custom_minimum_size = Vector2(board_px, 0)
 	if grid_board:
@@ -681,26 +756,45 @@ func _layout_boards() -> void:
 		board_margin.add_theme_constant_override("margin_top", board_inset)
 		board_margin.add_theme_constant_override("margin_right", board_inset)
 		board_margin.add_theme_constant_override("margin_bottom", board_inset)
-	if board_backdrop:
-		board_backdrop.patch_margin_left = int(round(78.0 * layout_scale))
-		board_backdrop.patch_margin_top = int(round(78.0 * layout_scale))
-		board_backdrop.patch_margin_right = int(round(78.0 * layout_scale))
-		board_backdrop.patch_margin_bottom = int(round(96.0 * layout_scale))
+	_apply_board_backdrop_style()
+	_reset_stats_bar_white(false)
+	_stats_font = clampi(int(round(24.0 * layout_scale)), 18, 24)
+	var stats_ink: Color = DieCell.ink_color if DieCell.two_tone else DIE_TEXT_COLOR
+	for stat_label in [switches_label, rerolls_label, hearts_count]:
+		if stat_label != null:
+			stat_label.add_theme_font_size_override("font_size", _stats_font)
+			stat_label.add_theme_color_override("font_color", stats_ink)
+	if level_label != null and level_label.get_theme_font_size("font_size") <= LEVEL_NORMAL_FONT_SIZE:
+		level_label.add_theme_font_size_override("font_size", _stats_font)
+		level_label.add_theme_color_override("font_color", stats_ink)
+	call_deferred("_extend_board_backdrop_over_stats")
+	if stats_bar != null:
+		var stats_margin: MarginContainer = stats_bar.get_node_or_null("StatsMargin") as MarginContainer
+		if stats_margin != null:
+			var m: int = 8 if layout_scale < 0.9 else 14
+			stats_margin.add_theme_constant_override("margin_left", m)
+			stats_margin.add_theme_constant_override("margin_right", m)
 	if grid_container:
 		grid_container.add_theme_constant_override("h_separation", grid_sep)
 		grid_container.add_theme_constant_override("v_separation", grid_sep)
 	if power_dock:
 		power_dock.custom_minimum_size = Vector2(board_px, power_h)
+		var dock_margin: MarginContainer = power_dock.get_node_or_null("DockMargin") as MarginContainer
+		if dock_margin != null:
+			dock_margin.add_theme_constant_override("margin_top", board_power_gap)
+			dock_margin.add_theme_constant_override("margin_bottom", dock_pad)
 	if power_bar:
 		power_bar.add_theme_constant_override("separation", power_bar_sep)
 
 	_apply_die_cell_sizes(die_cell)
 	_apply_power_chip_sizes()
+	call_deferred("_layout_power_rail")
 
 
 func _compute_power_dock_height(layout_scale: float, dock_pad: int = -1) -> int:
 	if dock_pad < 0:
 		dock_pad = maxi(4, int(round(REF_POWER_DOCK_PAD * layout_scale)))
+	var board_power_gap: int = maxi(12, int(round(REF_BOARD_POWER_GAP * layout_scale)))
 	var name_h: int = maxi(18, int(round(_power_chip_size * 0.28)))
 	var hint_h: int = 0
 	if power_hint != null and power_hint.visible:
@@ -709,7 +803,7 @@ func _compute_power_dock_height(layout_scale: float, dock_pad: int = -1) -> int:
 			int(round(REF_POWER_HINT_H * layout_scale))
 			+ int(round(REF_POWER_HINT_SEP * layout_scale))
 		)
-	return _power_chip_size + 2 + name_h + dock_pad * 2 + hint_h
+	return _power_chip_size + 2 + name_h + board_power_gap + dock_pad + hint_h
 
 
 func _layout_power_dock() -> void:
@@ -718,19 +812,26 @@ func _layout_power_dock() -> void:
 	var layout_scale: float = _board_size / REF_BOARD_SIZE
 	var board_px: int = int(round(_board_size))
 	var dock_pad: int = maxi(4, int(round(REF_POWER_DOCK_PAD * layout_scale)))
+	var board_power_gap: int = maxi(12, int(round(REF_BOARD_POWER_GAP * layout_scale)))
 	power_dock.custom_minimum_size = Vector2(
 		board_px,
 		_compute_power_dock_height(layout_scale, dock_pad)
 	)
+	var dock_margin: MarginContainer = power_dock.get_node_or_null("DockMargin") as MarginContainer
+	if dock_margin != null:
+		dock_margin.add_theme_constant_override("margin_top", board_power_gap)
+		dock_margin.add_theme_constant_override("margin_bottom", dock_pad)
+	call_deferred("_layout_power_rail")
 
 
 func _compute_board_size() -> float:
 	var vp_h: float = get_viewport_rect().size.y
-	var chrome_h: float = 24.0 + 44.0 + 8.0 + 40.0 + 6.0 + 6.0
+	var chrome_h: float = 24.0 + 44.0 + 4.0 + 40.0 + 6.0 + 6.0
 	var power_chrome: float = (
 		REF_POWERUP_DIE * POWER_CHIP_SCALE
 		+ REF_POWER_NAME_H
-		+ REF_POWER_DOCK_PAD * 2.0
+		+ REF_BOARD_POWER_GAP
+		+ REF_POWER_DOCK_PAD
 		+ REF_POWER_HINT_H
 		+ REF_POWER_HINT_SEP
 		+ 14.0
@@ -1036,6 +1137,7 @@ func _build_power_bar() -> void:
 			_power_fly_display.erase(key)
 	for c in power_bar.get_children():
 		c.queue_free()
+	var owned_count: int = 0
 	for t in session.unlocked_powers:
 		var def: Dictionary = GameData.get_power_def(t)
 		var ch: int = session.power_charges.get(t, 0)
@@ -1067,6 +1169,7 @@ func _build_power_bar() -> void:
 				"",
 				_power_hint_color(t)
 			)
+			owned_count += 1
 			continue
 		if PowerLogic.is_permanent(t):
 			_add_power_die_chip(
@@ -1081,6 +1184,7 @@ func _build_power_bar() -> void:
 				"",
 				_power_hint_color(t)
 			)
+			owned_count += 1
 			continue
 		if t not in ACTIVATABLE_POWERS:
 			continue
@@ -1100,9 +1204,93 @@ func _build_power_bar() -> void:
 			_power_hint_color(t),
 			active and previous_active != t
 		)
+		owned_count += 1
+	var slot_cap: int = session.effective_max_owned_powers()
+	for _i in range(maxi(0, slot_cap - owned_count)):
+		power_bar.add_child(_make_power_slot_oval())
 	_power_bubble_track = session.active_power_type
 	if not _power_fly_queue.is_empty():
 		call_deferred("_start_power_fly_animations")
+
+
+func _make_power_slot_oval() -> Control:
+	var die: int = _power_chip_size
+	var name_h: int = maxi(18, int(round(float(die) * 0.28)))
+	var slot := Control.new()
+	slot.custom_minimum_size = Vector2(die, die + 2 + name_h)
+	slot.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	slot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var circle := TextureRect.new()
+	circle.texture = _power_slot_texture(die)
+	circle.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	circle.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	circle.stretch_mode = TextureRect.STRETCH_SCALE
+	circle.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	circle.size = Vector2(die, die)
+	slot.add_child(circle)
+	return slot
+
+
+func _power_slot_texture(px: int) -> Texture2D:
+	var fill: Color = DieCell.theme_color
+	# Cream disc only — no dark ring around empty power slots.
+	var key := "%d_%s_no_outline" % [px, fill.to_html()]
+	if _slot_tex_cache.has(key):
+		return _slot_tex_cache[key] as Texture2D
+	# Coarse pixel grid (about the same chunk size as the dice art), hard edges.
+	var n: int = maxi(14, int(round(float(px) / 4.0)))
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var c: float = float(n) * 0.5
+	var radius: float = c - 0.25
+	for y in n:
+		for x in n:
+			var d: float = Vector2(float(x) + 0.5, float(y) + 0.5).distance_to(Vector2(c, c))
+			if d > radius:
+				continue
+			img.set_pixel(x, y, fill)
+	img.resize(px, px, Image.INTERPOLATE_NEAREST)
+	var tex := ImageTexture.create_from_image(img)
+	_slot_tex_cache[key] = tex
+	return tex
+
+
+func _setup_power_rail() -> void:
+	if power_dock == null:
+		return
+	_power_rail = ColorRect.new()
+	_power_rail.name = "PowerRail"
+	_power_rail.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_power_rail.color = BOARD_CREAM
+	power_dock.add_child(_power_rail)
+	power_dock.move_child(_power_rail, 0)
+
+
+func _layout_power_rail() -> void:
+	if _power_rail == null or power_bar == null or power_dock == null:
+		return
+	var bar_rect: Rect2 = power_bar.get_global_rect()
+	var dock_rect: Rect2 = power_dock.get_global_rect()
+	if bar_rect.size.x < 8.0 or dock_rect.size.x < 8.0:
+		_rail_layout_tries += 1
+		if _rail_layout_tries < 8:
+			call_deferred("_layout_power_rail")
+		return
+	_rail_layout_tries = 0
+	var die: float = float(_power_chip_size)
+	var content_w: float = power_bar.get_combined_minimum_size().x
+	var content_left: float = bar_rect.position.x + (bar_rect.size.x - content_w) * 0.5
+	var extra: float = 64.0
+	var x: float = content_left - extra - dock_rect.position.x
+	var w: float = content_w + extra * 2.0
+	x = clampf(x, 12.0, maxf(12.0, dock_rect.size.x - 24.0))
+	w = minf(w, dock_rect.size.x - x - 12.0)
+	var y: float = bar_rect.position.y - dock_rect.position.y + die * 0.5 - 1.5
+	_power_rail.visible = true
+	_power_rail.position = Vector2(x, y)
+	_power_rail.size = Vector2(maxf(8.0, w), 4.0)
+	_power_rail.color = BOARD_CREAM
 
 
 func _on_power_pressed(power_type: String) -> void:
@@ -1252,11 +1440,52 @@ func _power_hint_text(power_type: String) -> String:
 			return ""
 
 
+func _maybe_start_game_tutorial() -> void:
+	return
+
+
+func _on_game_tutorial_finished() -> void:
+	_game_tutorial = null
+	_refresh_ui()
+
+
+func _tutorial_active() -> bool:
+	return (
+		_game_tutorial != null
+		and is_instance_valid(_game_tutorial)
+		and _game_tutorial.is_blocking_play()
+	)
+
+
+func _tutorial_refresh() -> void:
+	_refresh_ui()
+
+
+func _tutorial_get_die(row: int, col: int) -> Variant:
+	return _die_cells.get(_die_key(row, col))
+
+
+func _tutorial_get_stat_node(kind: String) -> Variant:
+	match kind:
+		"switches":
+			return switches_label
+		"rerolls":
+			return rerolls_label
+		"hearts":
+			return hearts_count.get_parent() if hearts_count != null else hearts_count
+		"stats_bar":
+			return stats_bar
+		_:
+			return null
+
+
 func _cell_highlight(
 	row: int, col: int, cell: DiceCellData, blurred: bool
 ) -> DieCell.Highlight:
 	if blurred:
 		return DieCell.Highlight.NONE
+	if _tutorial_active() and _game_tutorial.wants_highlight(row, col):
+		return DieCell.Highlight.SWITCH_VALID
 	var active: String = session.active_power_type
 	if active == "switchRows":
 		if session.active_target_row >= 0:
@@ -1319,7 +1548,7 @@ func _can_switch_target(row: int, col: int) -> bool:
 		return false
 	var sw_any: bool = false
 	var side: bool = session.unlocked_powers.has("switchHorizontal")
-	var vjump: bool = session.unlocked_powers.has("verticalJump")
+	var vjump: bool = true
 	var adj_v: bool = (
 		session.selected_col == col
 		and abs(session.selected_row - row) == 1
@@ -1395,12 +1624,98 @@ func _setup_challenge_orb_background() -> void:
 func _update_challenge_orb_background_color() -> void:
 	if session == null:
 		return
-	var base: Color = GameData.get_challenge_orb_background_color(session.challenge_orb_id)
-	if _background_material != null:
-		_background_material.set_shader_parameter("base_color", base)
-		_sync_challenge_orb_background_aspect()
-	else:
-		background.color = base
+	_apply_challenge_palette()
+	_apply_board_backdrop_style()
+	# Every challenge: solid accent fill, cream board (no glow shader).
+	var accent: Color = GameData.get_challenge_orb_color(session.challenge_orb_id)
+	background.material = null
+	background.color = Color(accent.r, accent.g, accent.b, 1.0)
+
+
+func _is_vanilla_two_tone() -> bool:
+	# Kept for call sites — all challenge runs now use the cream two-tone board.
+	return session != null
+
+
+func _apply_challenge_palette() -> void:
+	DieCell.set_theme_color(BOARD_CREAM)
+	DieCell.set_ink_color(BOARD_INK)
+	DieCell.set_two_tone(true)
+	_apply_two_tone_chrome(BOARD_CREAM, BOARD_INK, true)
+
+
+func _recolor_icon(tex: Texture2D, ink: Color) -> Texture2D:
+	if tex == null:
+		return null
+	var img: Image = tex.get_image()
+	if img == null:
+		return tex
+	img = img.duplicate()
+	for y in img.get_height():
+		for x in img.get_width():
+			var c: Color = img.get_pixel(x, y)
+			if c.a <= 0.01:
+				continue
+			var out := ink
+			out.a = c.a
+			img.set_pixel(x, y, out)
+	return ImageTexture.create_from_image(img)
+
+
+func _apply_two_tone_chrome(cream: Color, ink: Color, two_tone: bool = true) -> void:
+	var text_color: Color = ink if two_tone else DIE_TEXT_COLOR
+	for stat_label in [switches_label, rerolls_label, hearts_count, level_label]:
+		if stat_label != null:
+			stat_label.add_theme_color_override("font_color", text_color)
+	if hearts_icon != null:
+		PixelIconArt.apply_texture_rect(hearts_icon, "heart", 22)
+		hearts_icon.modulate = Color.WHITE
+	if challenge_orb_label != null:
+		if two_tone:
+			challenge_orb_label.add_theme_color_override("font_color", cream)
+			challenge_orb_label.remove_theme_color_override("font_shadow_color")
+			challenge_orb_label.add_theme_constant_override("shadow_offset_x", 0)
+			challenge_orb_label.add_theme_constant_override("shadow_offset_y", 0)
+		else:
+			challenge_orb_label.add_theme_color_override("font_color", CHALLENGE_ORB_TITLE_COLOR)
+	if challenge_orb_title_underline != null:
+		challenge_orb_title_underline.color = cream if two_tone else CHALLENGE_ORB_TITLE_COLOR
+	if back_btn != null:
+		if two_tone:
+			back_btn.flat = true
+			var empty := StyleBoxEmpty.new()
+			back_btn.add_theme_stylebox_override("normal", empty)
+			back_btn.add_theme_stylebox_override("hover", empty)
+			back_btn.add_theme_stylebox_override("pressed", empty)
+			back_btn.add_theme_color_override("font_color", cream)
+			back_btn.add_theme_color_override("font_hover_color", cream.lightened(0.08))
+			back_btn.add_theme_color_override("font_pressed_color", cream.darkened(0.08))
+		else:
+			back_btn.flat = false
+			back_btn.remove_theme_stylebox_override("normal")
+			back_btn.remove_theme_stylebox_override("hover")
+			back_btn.remove_theme_stylebox_override("pressed")
+			back_btn.remove_theme_color_override("font_color")
+			back_btn.remove_theme_color_override("font_hover_color")
+			back_btn.remove_theme_color_override("font_pressed_color")
+	if restart_btn != null:
+		restart_btn.add_theme_color_override("icon_normal_color", text_color)
+	if _power_rail != null:
+		_power_rail.color = cream if two_tone else BOARD_CREAM
+		_power_rail.visible = true
+
+
+func _extend_board_backdrop_over_stats() -> void:
+	if board_backdrop == null or stats_bar == null:
+		return
+	board_backdrop.offset_top = -stats_bar.size.y
+
+
+func _apply_board_backdrop_style() -> void:
+	if board_backdrop == null:
+		return
+	var die_px: float = REF_DIE_CELL * (_board_size / REF_BOARD_SIZE)
+	board_backdrop.add_theme_stylebox_override("panel", DieCell.board_style(die_px))
 
 
 func _sync_challenge_orb_background_aspect() -> void:
@@ -1687,6 +2002,9 @@ func _on_die_pressed(row: int, col: int) -> void:
 			"die double-click reroll (%d,%d) locked=%s active=%s"
 			% [row, col, cell.locked, session.active_power_type]
 		)
+		if _tutorial_active():
+			_game_tutorial.handle_die_reroll(row, col)
+			return
 		if not cell.locked and not cell.no_reroll:
 			session.selected_row = -1
 			session.selected_col = -1
@@ -1706,6 +2024,9 @@ func _on_single_click_timeout() -> void:
 		"die single-click (%d,%d) active=%s modal=%d"
 		% [p.x, p.y, session.active_power_type, session.current_modal]
 	)
+	if _tutorial_active():
+		_game_tutorial.handle_die_click(p.x, p.y)
+		return
 	session.select_die(p.x, p.y)
 
 
@@ -1750,7 +2071,11 @@ func _refresh_stats_labels() -> void:
 
 
 func _apply_stats_labels(lvl: int, lim: Dictionary, prev_lvl: int = -1) -> void:
-	level_label.text = "Level %d" % lvl
+	var max_lvl: int = int(GameData.level_limits.get("max_level", 8))
+	if session != null and session.endless_mode:
+		level_label.text = "Level %d" % lvl
+	else:
+		level_label.text = "Level %d/%d" % [lvl, max_lvl]
 	switches_label.text = "Switch %d/%d" % [
 		session.switches_left(), lim.max_switches
 	]
@@ -1771,7 +2096,12 @@ func _play_level_up_stats_reveal(
 ) -> void:
 	_cancel_stats_reveal()
 	var old_lim: Dictionary = LevelLimits.get_level_limits(_last_stats_level)
-	var new_level_text: String = "Level %d" % new_level
+	var max_lvl: int = int(GameData.level_limits.get("max_level", 8))
+	var new_level_text: String = (
+		"Level %d" % new_level
+		if session != null and session.endless_mode
+		else "Level %d/%d" % [new_level, max_lvl]
+	)
 	var new_switch_text: String = "Switch %d/%d" % [
 		session.switches_left(), new_lim.max_switches
 	]
@@ -1850,8 +2180,8 @@ func _update_level_label_style(lvl: int) -> void:
 		level_label.add_theme_color_override("font_color", LEVEL_FINAL_COLOR)
 		call_deferred("_apply_level_final_slant")
 	else:
-		level_label.add_theme_font_size_override("font_size", LEVEL_NORMAL_FONT_SIZE)
-		level_label.add_theme_color_override("font_color", Color(0.12, 0.18, 0.32, 1))
+		level_label.add_theme_font_size_override("font_size", _stats_font)
+		level_label.add_theme_color_override("font_color", DIE_TEXT_COLOR)
 		level_label.rotation = 0.0
 		level_label.pivot_offset = Vector2.ZERO
 
@@ -1898,6 +2228,8 @@ func _play_level8_entrance_shake() -> void:
 func _setup_stats_bar_style() -> void:
 	if stats_bar == null:
 		return
+	if not stats_bar.resized.is_connected(_extend_board_backdrop_over_stats):
+		stats_bar.resized.connect(_extend_board_backdrop_over_stats)
 	var base := stats_bar.get_theme_stylebox("panel") as StyleBoxFlat
 	if base == null:
 		return
@@ -1914,9 +2246,33 @@ func _update_stats_bar_theme() -> void:
 func _reset_stats_bar_white(_animate: bool) -> void:
 	if _stats_bar_tween != null and _stats_bar_tween.is_valid():
 		_stats_bar_tween.kill()
-	_stats_bar_style.bg_color = STATS_BAR_WHITE_BG
-	_stats_bar_style.border_color = STATS_BAR_WHITE_BORDER
+	var theme: Color = DieCell.theme_color
+	var ink: Color = DieCell.ink_color if DieCell.two_tone else DIE_TEXT_COLOR
+	var rule: Color = ink if DieCell.two_tone else theme.darkened(0.4)
+	rule.a = 0.8
+	# The pixel board panel (BoardBackdrop) is drawn behind this bar and extends up
+	# to cover it, so the bar itself is transparent.
+	_stats_bar_style.bg_color = Color(0, 0, 0, 0)
+	_stats_bar_style.set_border_width_all(0)
+	_stats_bar_style.set_corner_radius_all(0)
+	_stats_bar_style.shadow_size = 0
+	_stats_bar_style.expand_margin_bottom = 0.0
+	stats_bar.z_index = 1
 	stats_bar.modulate = Color.WHITE
+	var row: Node = stats_bar.get_node_or_null("StatsMargin/StatsRow")
+	if row != null:
+		for sep_name in ["StatsSep1", "StatsSep2", "StatsSep3"]:
+			var sep: ColorRect = row.get_node_or_null(sep_name) as ColorRect
+			if sep != null:
+				sep.color = rule
+	if switches_label != null:
+		switches_label.add_theme_color_override("font_color", ink)
+	if rerolls_label != null:
+		rerolls_label.add_theme_color_override("font_color", ink)
+	if hearts_count != null:
+		hearts_count.add_theme_color_override("font_color", ink)
+	if restart_btn != null:
+		restart_btn.add_theme_color_override("icon_normal_color", ink)
 
 
 func _is_final_level_announcement() -> bool:
@@ -2074,21 +2430,6 @@ func _update_restart_modal() -> void:
 	if session.current_modal != RunSession.Modal.RESTART_CONFIRM:
 		return
 	restart_title.text = "Restart level?"
-	var h: int = session.hearts
-	if h <= 1:
-		restart_body.text = (
-			"Restarting this level costs your last heart.\n"
-			+"You will fail the challenge immediately after."
-		)
-		restart_hearts.text = "Hearts 1 -> challenge failed"
-	else:
-		restart_body.text = (
-			"Restart deals a fresh grid on this level.\n"
-			+"Pattern power charges reset to how they were at the start of this level."
-		)
-		var after: int = h - 1
-		var word: String = "heart" if after == 1 else "hearts"
-		restart_hearts.text = "Hearts %d -> %d (%d %s left)" % [h, after, after, word]
 
 
 func _on_restart_pressed() -> void:
@@ -2106,22 +2447,10 @@ func _on_confirm_restart_pressed() -> void:
 func _update_fail_modals() -> void:
 	var lim: Dictionary = session.get_limits()
 	if session.current_modal == RunSession.Modal.STUCK:
-		stuck_title.text = "No moves left"
-		stuck_body.text = (
-			"You have no valid switches or rerolls left (%d/%d switches, %d/%d rerolls).\n"
-			+"Pattern power charges reset when you restart this level."
-		) % [
-			session.switches_left(),
-			int(lim.get("max_switches", 0)),
-			session.rerolls_left(),
-			int(lim.get("max_rerolls", 0)),
-		]
-		var h: int = session.hearts
-		var heart_word: String = "heart" if h == 1 else "hearts"
-		stuck_hearts.text = (
-			"Hearts %d %s remaining - tap Restart level to try again (you already lost 1 heart)"
-			% [h, heart_word]
-		)
+		modal_stuck_icon.visible = false
+		stuck_title.visible = false
+		stuck_body.visible = false
+		stuck_hearts.visible = false
 	elif session.current_modal == RunSession.Modal.GAME_OVER:
 		if session.is_tournament:
 			game_over_title.text = "Dice Master Test failed"

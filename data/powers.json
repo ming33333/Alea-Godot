@@ -43,15 +43,6 @@
       "per_level": false
     },
     {
-      "type": "verticalJump",
-      "earn_label": "Always on",
-      "charge_summary": "Always on while owned - no charges.",
-      "label": "Leap of Faith",
-      "description": "In a column, jump over locked rows to swap with the next unlocked die. Locks both dice after the swap.",
-      "permanent": true,
-      "per_level": false
-    },
-    {
       "type": "secondChances",
       "earn_label": "Always on",
       "charge_summary": "Always on while owned - no charges.",
@@ -111,9 +102,9 @@
     {
       "type": "extraLoadout",
       "earn_label": "Always on",
-      "charge_summary": "Always on while owned - +2 power slots in your loadout (this die uses one slot).",
+      "charge_summary": "Always on while owned - opens 2 extra power slots (up to 5 total).",
       "label": "Baggage Claim",
-      "description": "Raise your loadout cap by 2 while owned. This power takes one of those slots, so you can hold one more other power than before.",
+      "description": "Opens 2 more loadout slots while owned, so you can hold up to 5 power dice total.",
       "offer_weight": 0.3,
       "permanent": true,
       "per_level": false
@@ -125,7 +116,6 @@
     "setAnyNumber",
     "switchRows",
     "switchHorizontal",
-    "verticalJump",
     "secondChances",
     "rerollTrade",
     "extraSwitches",

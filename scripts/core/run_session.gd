@@ -435,7 +435,28 @@ func _pick_level_up_pool() -> Array:
 		if not unlocked_powers.has(t):
 			available.append(t)
 	var n: int = int(GameData.level_limits.get("level_up_offer_count", 2))
+	if SaveService.is_tutorial_active():
+		return _tutorial_level_up_pool(available, n)
 	return PowerLogic.pick_weighted_offer_pool(available, n)
+
+
+func _tutorial_level_up_pool(available: Array, count: int) -> Array:
+	# Always surface Bulk Up ("step up" switches) when possible, then fill commons.
+	var preferred: Array[String] = [
+		"extraSwitches", "switchHorizontal", "secondChances", "rerollTrade"
+	]
+	var picked: Array = []
+	for t in preferred:
+		if available.has(t) and not picked.has(t):
+			picked.append(t)
+		if picked.size() >= count:
+			return picked
+	for t in available:
+		if not picked.has(t):
+			picked.append(t)
+		if picked.size() >= count:
+			break
+	return picked
 
 
 func _handle_fail() -> void:
@@ -596,7 +617,7 @@ func _try_switch(row: int, col: int) -> bool:
 		return false
 	var sw_any: bool = active_power_type == "switchAnywhere"
 	var side: bool = unlocked_powers.has("switchHorizontal")
-	var vjump: bool = unlocked_powers.has("verticalJump")
+	var vjump: bool = true
 	var sc: bool = unlocked_powers.has("secondChances")
 	var adj_v: bool = selected_col == col and abs(selected_row - row) == 1
 	var adj_h: bool = selected_row == row and abs(selected_col - col) == 1

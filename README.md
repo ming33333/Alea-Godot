@@ -44,6 +44,10 @@ See [docs/PORT_STATUS.md](docs/PORT_STATUS.md) for parity with the React prototy
 | `data/dev_cheats.json` | Cheat unlock codes |
 | `scenes/` | Menu, game, tournament, settings |
 
+## itch.io HTML export
+
+Watch this video: https://www.youtube.com/watch?v=RiQcnVgBhFE
+
 ## Steam (later)
 
 `export_presets.cfg` includes a Windows desktop stub. Add GodotSteam when shipping.

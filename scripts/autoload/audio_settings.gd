@@ -30,6 +30,7 @@ var music_muted: bool = false
 
 var _preview_player: AudioStreamPlayer
 var _dialogue_player: AudioStreamPlayer
+var _dialogue_stream: AudioStream
 var _music_player: AudioStreamPlayer
 var _music_track_index: int = 0
 var _music_duck_depth: int = 0
@@ -156,15 +157,21 @@ func end_dialogue_audio() -> void:
 func play_dialogue_sfx() -> void:
 	if _dialogue_player == null:
 		return
-	var stream: Resource = load(TEXT_DIALOGUE_PATH)
-	if not stream is AudioStream:
-		push_warning("AudioSettings: missing dialogue sfx at %s" % TEXT_DIALOGUE_PATH)
+	if _dialogue_player.playing and not _dialogue_player.stream_paused:
 		return
-	if stream is AudioStreamMP3:
-		(stream as AudioStreamMP3).loop = true
-	_dialogue_player.stream = stream as AudioStream
+	if _dialogue_stream == null:
+		var stream: Resource = load(TEXT_DIALOGUE_PATH)
+		if not stream is AudioStream:
+			push_warning("AudioSettings: missing dialogue sfx at %s" % TEXT_DIALOGUE_PATH)
+			return
+		if stream is AudioStreamMP3:
+			(stream as AudioStreamMP3).loop = true
+		_dialogue_stream = stream as AudioStream
+	if _dialogue_player.stream != _dialogue_stream:
+		_dialogue_player.stream = _dialogue_stream
 	_dialogue_player.stream_paused = false
-	_dialogue_player.play()
+	if not _dialogue_player.playing:
+		_dialogue_player.play()
 
 
 func pause_dialogue_sfx() -> void:
@@ -175,6 +182,7 @@ func pause_dialogue_sfx() -> void:
 func resume_dialogue_sfx() -> void:
 	if _dialogue_player == null:
 		return
+	_dialogue_player.volume_db = 0.0
 	if _dialogue_player.playing:
 		_dialogue_player.stream_paused = false
 	else:
@@ -185,6 +193,7 @@ func stop_dialogue_sfx() -> void:
 	if _dialogue_player == null:
 		return
 	_dialogue_player.stream_paused = false
+	_dialogue_player.volume_db = 0.0
 	if _dialogue_player.playing:
 		_dialogue_player.stop()
 

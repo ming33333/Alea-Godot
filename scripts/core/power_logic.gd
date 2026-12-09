@@ -5,7 +5,7 @@ const PATTERN_POWERS: Array[String] = [
 	"chooseNumber", "switchAnywhere", "setAnyNumber"
 ]
 const PERMANENT: Array[String] = [
-	"switchHorizontal", "verticalJump", "secondChances", "rerollTrade",
+	"switchHorizontal", "secondChances", "rerollTrade",
 	"extraSwitches", "straightSwitch", "comboReroll", "extraLoadout",
 ]
 const EXTRA_SWITCHES_BONUS := 5
@@ -69,7 +69,7 @@ static func _fallback_charge_summary(power_type: String) -> String:
 	if power_type == "comboReroll":
 		return "Always on while owned - doubles remaining rerolls once per level when you have both a Full House and a Straight."
 	if power_type == "extraLoadout":
-		return "Always on while owned - +2 power slots in your loadout (this die uses one slot)."
+		return "Always on while owned - opens 2 extra power slots (up to 5 total)."
 	if is_permanent(power_type):
 		return "Always on while owned - no charges."
 	return ""
@@ -113,8 +113,8 @@ static func pick_weighted_offer_pool(candidates: Array, count: int) -> Array:
 
 
 static func loadout_bonus(unlocked: Dictionary) -> int:
-	# Baggage Claim grants +2 slots; the die itself uses one (net +1 to owned cap).
-	return 1 if unlocked.has("extraLoadout") else 0
+	# Baggage Claim opens +2 loadout slots (base 3 -> 5 while owned).
+	return LOADOUT_BONUS_AMOUNT if unlocked.has("extraLoadout") else 0
 
 
 static func effective_max_owned_powers(base_max: int, unlocked: Dictionary) -> int:
@@ -195,7 +195,7 @@ static func has_usable_switch(
 	):
 		return true
 	var side: bool = unlocked.has("switchHorizontal")
-	var vjump: bool = unlocked.has("verticalJump")
+	var vjump: bool = true
 	for i in range(unlocked_cells.size()):
 		for j in range(i + 1, unlocked_cells.size()):
 			var a: Dictionary = unlocked_cells[i]

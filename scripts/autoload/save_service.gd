@@ -11,6 +11,8 @@ const LAYOUT_KEY := "challenge_orb_menu_layout"
 const LEGACY_LAYOUT_KEY := "gym_menu_layout"
 const BADGE_BOX_OPEN_KEY := "badge_box_open"
 const WELCOME_SEEN_KEY := "welcome_seen"
+const TUTORIAL_SEEN_KEY := "tutorial_seen"
+const TUTORIAL_ACTIVE_KEY := "tutorial_active"
 
 
 func _ready() -> void:
@@ -218,6 +220,22 @@ func mark_welcome_seen() -> void:
 	_write(WELCOME_SEEN_KEY, "1")
 
 
+func has_seen_tutorial_offer() -> bool:
+	return _read(TUTORIAL_SEEN_KEY) == "1"
+
+
+func mark_tutorial_offer_seen() -> void:
+	_write(TUTORIAL_SEEN_KEY, "1")
+
+
+func is_tutorial_active() -> bool:
+	return _read(TUTORIAL_ACTIVE_KEY) == "1"
+
+
+func set_tutorial_active(active: bool) -> void:
+	_write(TUTORIAL_ACTIVE_KEY, "1" if active else "0")
+
+
 func get_menu_layout() -> Dictionary:
 	var raw: String = _read_with_legacy(LAYOUT_KEY, LEGACY_LAYOUT_KEY)
 	if raw.is_empty():
@@ -240,7 +258,8 @@ func save_orb_position(challenge_orb_id: String, x: float, y: float) -> void:
 func reset_all_user_data() -> void:
 	for key in [
 		BADGES_KEY, LEGACY_BADGES_KEY, CHAMPION_KEY, CHAMPION_CROWN_KEY, CROWNS_KEY,
-		LAYOUT_KEY, LEGACY_LAYOUT_KEY, BADGE_BOX_OPEN_KEY, WELCOME_SEEN_KEY
+		LAYOUT_KEY, LEGACY_LAYOUT_KEY, BADGE_BOX_OPEN_KEY, WELCOME_SEEN_KEY,
+		TUTORIAL_SEEN_KEY, TUTORIAL_ACTIVE_KEY
 	]:
 		_delete_user_file("%s.dat" % key)
 	_delete_user_file("settings.cfg")

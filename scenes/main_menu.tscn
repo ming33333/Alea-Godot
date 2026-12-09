@@ -188,7 +188,7 @@ alignment = 1
 [node name="TitleAlea" type="Label" parent="TitleBlock/TitleRow"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.96, 0.92, 0.84, 1)
+theme_override_colors/font_color = Color(0.960784, 0.921569, 0.835294, 1)
 theme_override_font_sizes/font_size = 64
 text = "Alea"
 horizontal_alignment = 1
@@ -203,6 +203,7 @@ text = "Demo"
 horizontal_alignment = 1
 
 [node name="BadgeBlock" type="VBoxContainer" parent="."]
+visible = false
 z_index = 4
 layout_mode = 1
 anchors_preset = 2
@@ -535,30 +536,75 @@ anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
-offset_left = -220.0
-offset_top = -72.0
-offset_right = 220.0
-offset_bottom = 72.0
+offset_left = -240.0
+offset_top = -90.0
+offset_right = 240.0
+offset_bottom = 90.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 0
 theme_override_styles/panel = SubResource("StyleBoxFlat_how_to_play")
 
-[node name="VBox" type="VBoxContainer" parent="ChampionDialogue"]
+[node name="DialogueShell" type="Control" parent="ChampionDialogue"]
 layout_mode = 2
-theme_override_constants/separation = 14
+custom_minimum_size = Vector2(0, 150)
+
+[node name="EndTutorial" type="Button" parent="ChampionDialogue/DialogueShell"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 0
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -52.0
+offset_top = 4.0
+offset_right = -4.0
+offset_bottom = 26.0
+theme_override_font_sizes/font_size = 11
+text = "End"
+
+[node name="VBox" type="VBoxContainer" parent="ChampionDialogue/DialogueShell"]
+layout_mode = 0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 8.0
+offset_top = 10.0
+offset_right = -8.0
+offset_bottom = -8.0
+theme_override_constants/separation = 10
 alignment = 1
 
-[node name="ChampionDialogueBody" type="Label" parent="ChampionDialogue/VBox"]
+[node name="ChampionDialogueBody" type="Label" parent="ChampionDialogue/DialogueShell/VBox"]
 unique_name_in_owner = true
 layout_mode = 2
+size_flags_vertical = 3
 theme_override_colors/font_color = Color(0.9, 0.92, 0.96, 1)
-theme_override_font_sizes/font_size = 20
+theme_override_font_sizes/font_size = 18
 text = "Good work... the stars have come out for you."
 horizontal_alignment = 1
+vertical_alignment = 1
 autowrap_mode = 3
 
-[node name="Continue" type="Button" parent="ChampionDialogue/VBox"]
+[node name="ChoiceRow" type="HBoxContainer" parent="ChampionDialogue/DialogueShell/VBox"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 12
+alignment = 1
+
+[node name="TutorialYes" type="Button" parent="ChampionDialogue/DialogueShell/VBox/ChoiceRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Yes"
+
+[node name="TutorialNo" type="Button" parent="ChampionDialogue/DialogueShell/VBox/ChoiceRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "No"
+
+[node name="Continue" type="Button" parent="ChampionDialogue/DialogueShell/VBox"]
+unique_name_in_owner = true
 layout_mode = 2
 text = "Continue"
 
@@ -624,5 +670,8 @@ text = "Continue"
 [connection signal="mouse_entered" from="ChampionPortal" to="." method="_on_championship_hover"]
 [connection signal="mouse_exited" from="ChampionPortal" to="." method="_on_championship_unhover"]
 [connection signal="pressed" from="ChampionPortal" to="." method="_on_championship_pressed"]
-[connection signal="pressed" from="ChampionDialogue/VBox/Continue" to="." method="_on_champion_dialogue_dismiss"]
+[connection signal="pressed" from="ChampionDialogue/DialogueShell/VBox/ChoiceRow/TutorialYes" to="." method="_on_tutorial_yes_pressed"]
+[connection signal="pressed" from="ChampionDialogue/DialogueShell/VBox/ChoiceRow/TutorialNo" to="." method="_on_tutorial_no_pressed"]
+[connection signal="pressed" from="ChampionDialogue/DialogueShell/VBox/Continue" to="." method="_on_champion_dialogue_dismiss"]
+[connection signal="pressed" from="ChampionDialogue/DialogueShell/EndTutorial" to="." method="_on_end_tutorial_pressed"]
 [connection signal="pressed" from="ChampionCelebration/VBox/Ok" to="." method="_on_celebration_dismiss"]

@@ -17,8 +17,17 @@ const PIXEL_FACE_NORMAL := "pixel_normal"
 const PIXEL_FACE_LOCKED := "pixel_locked"
 const PIXEL_FACE_BLURRED := "pixel_blurred"
 
-const DICE_BOARD_ATLAS: Texture2D = preload("res://assets/textures/dice_board.png")
-const DICE_BOARD_TILE_REGION := Rect2(124, 130, 264, 258)
+const TILE_PX := 20
+const TILE_RADIUS := 3.0
+## Warm butter cream — a bit yellower/lighter than the title so it still
+## reads as cream against saturated challenge backgrounds.
+const DEFAULT_THEME_COLOR := Color("#F5EBD5")
+const DEFAULT_INK_COLOR := Color(0.05, 0.06, 0.08)
+const TILE_OUTLINE := Color(0.02, 0.06, 0.05)
+const PIXEL_NUM_COLOR := Color(0.05, 0.06, 0.08)
+const PIXEL_NUM_LOCKED := Color(0.05, 0.06, 0.08)
+const PIXEL_NUM_SEVEN := Color(0.05, 0.06, 0.08)
+const PIXEL_NUM_EMBOLDEN := 0.55
 const DIE_BLUR_SHADER: Shader = preload("res://assets/shaders/die_blur.gdshader")
 
 enum Highlight {
@@ -56,8 +65,8 @@ const FLOAT_PERIOD_SEC := 2.9
 const FLOAT_BOB_RATIO := 0.024
 const FLOAT_TILT_DEG := 1.1
 const CANCEL_BADGE_FACE_TOP_INSET := 5.0
-const LOCK_POP_RISE_SEC := 0.1
-const LOCK_POP_SETTLE_SEC := 0.12
+const LOCK_POP_RISE_SEC := 0.2
+const LOCK_POP_SETTLE_SEC := 0.24
 const LOCK_POP_TOTAL_SEC := LOCK_POP_RISE_SEC + LOCK_POP_SETTLE_SEC
 const LOCK_POP_LIFT_PX := 10.0
 const LOCK_POP_SCALE := 1.16
@@ -79,6 +88,13 @@ var _cancel_badge: DieCancelBadge
 var _swap_moves_label: Label
 var _vertical_swaps_remaining: int = -1
 var _cell_locked: bool = false
+var _overlay_tile: Panel
+
+static var _tile_cache: Dictionary = {}
+static var theme_color: Color = DEFAULT_THEME_COLOR
+static var ink_color: Color = DEFAULT_INK_COLOR
+static var two_tone: bool = false
+static var _bold_font: FontVariation
 
 
 func _ready() -> void:
@@ -95,7 +111,9 @@ func _ready() -> void:
 	_overlay_face = get_node_or_null("Wrap/FloatRoot/SwapOverlay/OverlayFace") as TextureRect
 	_overlay_label = get_node_or_null("Wrap/FloatRoot/SwapOverlay/OverlayLabel") as Label
 	if _face:
+		_face.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		_face.add_theme_stylebox_override("panel", _styles[FACE_NORMAL])
+	_build_overlay_tile()
 	var empty := StyleBoxEmpty.new()
 	add_theme_stylebox_override("hover", empty)
 	add_theme_stylebox_override("pressed", empty)
@@ -301,7 +319,7 @@ func is_lock_pop_active() -> bool:
 
 
 func _cache_styles() -> void:
-	_styles[FACE_NORMAL] = _make_board_face_style()
+	_styles[FACE_NORMAL] = _tile_style(theme_color, outline_color(), 1)
 	_styles[FACE_LOCKED] = _make_face_style(
 		Color(0.82, 0.84, 0.88),
 		Color(0.45, 0.48, 0.52),
@@ -314,7 +332,7 @@ func _cache_styles() -> void:
 		6,
 		12
 	)
-	_styles[FACE_BLURRED] = _make_board_face_style()
+	_styles[FACE_BLURRED] = _tile_style(theme_color, outline_color(), 1)
 	_styles[FACE_SWITCH_VALID] = _make_face_style(
 		Color(0.9, 0.98, 0.92),
 		Color(0.2, 0.65, 0.35),
@@ -351,30 +369,149 @@ func _cache_styles() -> void:
 		5,
 		12
 	)
-	_styles[PIXEL_FACE_NORMAL] = _make_pixel_face_style(
-		Color(1, 1, 1),
-		Color(0.28, 0.3, 0.34)
-	)
-	_styles[PIXEL_FACE_LOCKED] = _make_pixel_face_style(
-		Color(0.96, 0.97, 0.99),
-		Color(0.55, 0.58, 0.64)
-	)
-	_styles[PIXEL_FACE_BLURRED] = _make_pixel_face_style(
-		Color(1, 1, 1),
-		Color(0.28, 0.3, 0.34)
+	_styles[PIXEL_FACE_NORMAL] = _tile_style(theme_color, outline_color(), 1)
+	_styles[PIXEL_FACE_LOCKED] = _tile_style(_locked_fill(), outline_color(), 1)
+	_styles[PIXEL_FACE_BLURRED] = _tile_style(theme_color, outline_color(), 1)
+
+
+static func tile_unit_for(cell_px: float) -> int:
+	return clampi(int(round(cell_px / float(TILE_PX))), 2, 6)
+
+
+static func set_theme_color(color: Color) -> void:
+	theme_color = Color(color.r, color.g, color.b, 1.0)
+
+
+static func set_ink_color(color: Color) -> void:
+	ink_color = Color(color.r, color.g, color.b, 1.0)
+
+
+static func set_two_tone(enabled: bool) -> void:
+	two_tone = enabled
+
+
+static func reset_palette() -> void:
+	theme_color = DEFAULT_THEME_COLOR
+	ink_color = DEFAULT_INK_COLOR
+	two_tone = false
+
+
+static func outline_color() -> Color:
+	return ink_color if two_tone else TILE_OUTLINE
+
+
+static func _locked_fill() -> Color:
+	if two_tone:
+		# Cream darkened toward the terracotta ink, still reads as cream.
+		return theme_color.lerp(ink_color, 0.18)
+	return theme_color.darkened(0.1).lerp(Color(0.92, 0.84, 0.62), 0.15)
+
+
+static func board_outline_color() -> Color:
+	return ink_color if two_tone else Color(0.22, 0.16, 0.1, 1.0)
+
+
+## Pixel panel the dice sit on, tinted from the current theme color.
+static func board_style(cell_px: float) -> StyleBoxTexture:
+	# No dark outer frame — cream board only (try without the ink border).
+	return _pixel_tile_style(
+		theme_color, theme_color, 0, tile_unit_for(cell_px), false, 5.0
 	)
 
 
-func _make_board_face_style() -> StyleBoxTexture:
-	var atlas := AtlasTexture.new()
-	atlas.atlas = DICE_BOARD_ATLAS
-	atlas.region = DICE_BOARD_TILE_REGION
+func _tile_unit() -> int:
+	return tile_unit_for(maxf(custom_minimum_size.x, custom_minimum_size.y))
+
+
+func _tile_style(fill: Color, outline: Color, outline_w: int) -> StyleBoxTexture:
+	return _pixel_tile_style(fill, outline, outline_w, _tile_unit())
+
+
+static func _pixel_tile_style(
+	fill: Color, outline: Color, outline_w: int, unit: int, bevel: bool = true, radius: float = TILE_RADIUS
+) -> StyleBoxTexture:
+	var key := "%s_%s_%d_%d_%s_%s" % [fill.to_html(), outline.to_html(), outline_w, unit, bevel, radius]
+	if _tile_cache.has(key):
+		return _tile_cache[key] as StyleBoxTexture
 	var box := StyleBoxTexture.new()
-	box.texture = atlas
+	var small: Image = _build_tile_image(fill, outline, outline_w, bevel, radius)
+	small.resize(TILE_PX * unit, TILE_PX * unit, Image.INTERPOLATE_NEAREST)
+	box.texture = ImageTexture.create_from_image(small)
+	box.texture_margin_left = 5 * unit
+	box.texture_margin_top = 5 * unit
+	box.texture_margin_right = 5 * unit
+	box.texture_margin_bottom = 5 * unit
 	box.axis_stretch_horizontal = StyleBoxTexture.AXIS_STRETCH_MODE_STRETCH
 	box.axis_stretch_vertical = StyleBoxTexture.AXIS_STRETCH_MODE_STRETCH
 	box.set_content_margin_all(5)
+	_tile_cache[key] = box
 	return box
+
+
+static func _build_tile_image(
+	fill: Color, outline: Color, outline_w: int, bevel: bool = true, radius: float = TILE_RADIUS
+) -> Image:
+	var n: int = TILE_PX
+	var r: float = radius
+	var inside: Array = []
+	for y in n:
+		var row: Array = []
+		for x in n:
+			var px: float = float(x) + 0.5
+			var py: float = float(y) + 0.5
+			var cx: float = clampf(px, r, float(n) - r)
+			var cy: float = clampf(py, r, float(n) - r)
+			row.append(Vector2(px, py).distance_to(Vector2(cx, cy)) <= r)
+		inside.append(row)
+	var layer: Array = []
+	for y in n:
+		var row: Array = []
+		for x in n:
+			row.append(-1)
+		layer.append(row)
+	var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+	for k in outline_w:
+		var marks: Array[Vector2i] = []
+		for y in n:
+			for x in n:
+				if not inside[y][x] or layer[y][x] != -1:
+					continue
+				for d in dirs:
+					var nx: int = x + d.x
+					var ny: int = y + d.y
+					var open: bool = nx < 0 or ny < 0 or nx >= n or ny >= n or not inside[ny][nx]
+					if open or (k > 0 and layer[ny][nx] == k - 1):
+						marks.append(Vector2i(x, y))
+						break
+		for m in marks:
+			layer[m.y][m.x] = k
+	var hi: Color = fill.lerp(Color(1.0, 0.98, 0.9), 0.35)
+	var sh: Color = fill.lerp(Color(0.9, 0.78, 0.5), 0.18)
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	for y in n:
+		for x in n:
+			if not inside[y][x]:
+				continue
+			if layer[y][x] != -1:
+				img.set_pixel(x, y, outline)
+				continue
+			var up_open: bool = layer[y - 1][x] != -1 if y > 0 else true
+			var left_open: bool = layer[y][x - 1] != -1 if x > 0 else true
+			var down_open: bool = layer[y + 1][x] != -1 if y < n - 1 else true
+			var right_open: bool = layer[y][x + 1] != -1 if x < n - 1 else true
+			if not bevel:
+				img.set_pixel(x, y, fill)
+				continue
+			var lit: bool = up_open or left_open
+			var shaded: bool = down_open or right_open
+			var c: Color = fill
+			if lit and not shaded:
+				c = hi
+			elif shaded and not lit:
+				c = sh
+			img.set_pixel(x, y, c)
+	return img
 
 
 func _make_face_style(
@@ -405,16 +542,23 @@ func _make_pixel_face_style(bg: Color, _border: Color) -> StyleBoxFlat:
 func _panel_style_for_face(face_key: String) -> StyleBox:
 	if not _styles.has(face_key):
 		return null
-	var style: StyleBox = _styles[face_key]
-	if not _is_pixel_font_style() or not style is StyleBoxFlat:
-		return style
-	var flat_style := style.duplicate() as StyleBoxFlat
-	flat_style.set_border_width_all(0)
-	flat_style.set_corner_radius_all(0)
-	flat_style.shadow_size = 0
-	flat_style.shadow_offset = Vector2.ZERO
-	flat_style.anti_aliasing = false
-	return flat_style
+	if _is_pixel_font_style():
+		return _pixel_style_for_face(face_key)
+	if face_key == FACE_NORMAL or face_key == FACE_BLURRED:
+		return _tile_style(theme_color, outline_color(), 1)
+	return _styles[face_key]
+
+
+func _pixel_style_for_face(face_key: String) -> StyleBox:
+	match face_key:
+		PIXEL_FACE_NORMAL, FACE_NORMAL, PIXEL_FACE_BLURRED, FACE_BLURRED:
+			return _tile_style(theme_color, outline_color(), 1)
+		PIXEL_FACE_LOCKED, FACE_LOCKED:
+			return _tile_style(_locked_fill(), outline_color(), 1)
+		_:
+			var accent: Color = ink_color if two_tone else _pixel_border_color(face_key)
+			var fill: Color = theme_color.lerp(ink_color, 0.22) if two_tone else theme_color.lerp(accent, 0.4)
+			return _tile_style(fill, accent, 2)
 
 
 func _pixel_border_color(face_key: String) -> Color:
@@ -443,20 +587,12 @@ func _pixel_border_color(face_key: String) -> Color:
 			return Color(0.28, 0.3, 0.34)
 
 
-func _update_pixel_border(face_key: String) -> void:
+func _update_pixel_border(_face_key: String) -> void:
 	if _pixel_border == null:
 		_pixel_border = get_node_or_null("Wrap/FloatRoot/PixelBorder") as PixelDieFrame
-	if _pixel_border == null:
-		return
-	var show_frame: bool = _is_pixel_font_style() and not _show_sprite
-	_pixel_border.visible = show_frame
-	if not show_frame:
-		return
-	var cell_px: float = maxf(custom_minimum_size.x, custom_minimum_size.y)
-	_pixel_border.line_thickness = maxi(3, int(round(cell_px * 0.034)))
-	_pixel_border.corner_radius = maxi(2, int(round(cell_px * 0.028)))
-	_pixel_border.frame_color = _pixel_border_color(face_key)
-	_pixel_border.queue_redraw()
+	if _pixel_border != null:
+		# The pixel tile draws its own outline, so the extra frame is not needed.
+		_pixel_border.visible = false
 
 
 func _face_texture_for(value: int) -> Texture2D:
@@ -490,20 +626,52 @@ func _resolve_face_key(face_key: String) -> String:
 	return face_key
 
 
+func _pixel_number_color(cell: DiceCellData) -> Color:
+	if two_tone:
+		return ink_color
+	if cell.value == 7:
+		return PIXEL_NUM_SEVEN
+	return PIXEL_NUM_LOCKED if cell.locked else PIXEL_NUM_COLOR
+
+
+static func _bold_pixel_font(base: Font) -> Font:
+	return base
+
+
+## VT323 stays crisp at multiples of 16 px (matches the menu title).
+static func _crisp_font_px(raw: float) -> int:
+	return maxi(16, int(round(raw / 16.0)) * 16)
+
+
+func _build_overlay_tile() -> void:
+	if _swap_overlay == null or _overlay_tile != null:
+		return
+	_overlay_tile = Panel.new()
+	_overlay_tile.name = "OverlayTile"
+	_overlay_tile.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_overlay_tile.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_overlay_tile.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_overlay_tile.visible = false
+	_swap_overlay.add_child(_overlay_tile)
+	_swap_overlay.move_child(_overlay_tile, 0)
+
+
 func _configure_value_label_font(blurred: bool) -> void:
 	var label: Label = _ensure_value_label()
 	if label == null:
 		return
 	var sprites := _dice_sprite_settings()
 	if sprites != null and sprites.is_pixel_font_style():
-		var font: Font = sprites.get_pixel_font()
+		var font: Font = _bold_pixel_font(sprites.get_pixel_font())
 		if font != null:
 			label.add_theme_font_override("font", font)
 		var cell_px: float = maxf(custom_minimum_size.x, custom_minimum_size.y)
-		var font_px: int = maxi(16, int(round(cell_px * (0.5 if blurred else 0.58))))
+		var font_px: int = _crisp_font_px(cell_px * (0.64 if blurred else 0.82))
 		label.add_theme_font_size_override("font_size", font_px)
+		label.remove_theme_constant_override("outline_size")
 	else:
 		label.remove_theme_font_override("font")
+		label.remove_theme_constant_override("outline_size")
 		label.add_theme_font_size_override("font_size", maxi(16, int(round(maxf(
 			custom_minimum_size.x,
 			custom_minimum_size.y
@@ -526,13 +694,13 @@ func setup(row: int, col: int, cell: DiceCellData, blurred: bool) -> void:
 	if blurred:
 		tooltip_text = ""
 	elif cell.no_reroll:
-		tooltip_text = "Cannot reroll"
+		tooltip_text = ""
 	elif cell.locked:
 		tooltip_text = ""
 	elif cell.vertical_swaps_remaining == 1:
-		tooltip_text = "1 vertical swap left before lock"
+		tooltip_text = ""
 	else:
-		tooltip_text = "Click to select | double-click to reroll"
+		tooltip_text = ""
 
 
 func _apply_cell_face(cell: DiceCellData, blurred: bool) -> void:
@@ -633,13 +801,10 @@ func _set_fallback_label_colors(cell: DiceCellData) -> void:
 	var label: Label = _ensure_value_label()
 	if label == null:
 		return
-	if cell.value == 7:
+	if _is_pixel_font_style():
+		label.add_theme_color_override("font_color", _pixel_number_color(cell))
+	elif cell.value == 7:
 		label.add_theme_color_override("font_color", Color(0.55, 0.12, 0.15))
-	elif _is_pixel_font_style():
-		if cell.locked:
-			label.add_theme_color_override("font_color", Color(0.5, 0.53, 0.58))
-		else:
-			label.add_theme_color_override("font_color", Color(0.1, 0.12, 0.16))
 	elif cell.locked:
 		label.add_theme_color_override("font_color", Color(0.35, 0.38, 0.42))
 	else:
@@ -688,7 +853,16 @@ func clear_swap_overlay() -> void:
 func _configure_swap_overlay(cell: DiceCellData) -> void:
 	if _overlay_face == null or _overlay_label == null:
 		return
+	var use_tile: bool = _is_pixel_font_style() and _overlay_tile != null
+	if _overlay_tile != null:
+		_overlay_tile.visible = use_tile
+		if use_tile:
+			var fill: Color = _locked_fill() if cell.locked else theme_color
+			_overlay_tile.add_theme_stylebox_override(
+				"panel", _tile_style(fill, outline_color(), 1)
+			)
 	if _overlay_backdrop != null:
+		_overlay_backdrop.visible = not use_tile
 		_overlay_backdrop.color = (
 			Color(0.82, 0.84, 0.88) if cell.locked else Color(0.96, 0.97, 0.99)
 		)
@@ -712,26 +886,25 @@ func _configure_overlay_label_font(cell: DiceCellData) -> void:
 		return
 	var sprites := _dice_sprite_settings()
 	if sprites != null and sprites.is_pixel_font_style():
-		var font: Font = sprites.get_pixel_font()
+		var font: Font = _bold_pixel_font(sprites.get_pixel_font())
 		if font != null:
 			_overlay_label.add_theme_font_override("font", font)
 		var cell_px: float = maxf(custom_minimum_size.x, custom_minimum_size.y)
 		_overlay_label.add_theme_font_size_override(
-			"font_size", maxi(16, int(round(cell_px * 0.58)))
+			"font_size", _crisp_font_px(cell_px * 0.82)
 		)
+		_overlay_label.remove_theme_constant_override("outline_size")
 	else:
 		_overlay_label.remove_theme_font_override("font")
+		_overlay_label.remove_theme_constant_override("outline_size")
 		_overlay_label.add_theme_font_size_override(
 			"font_size",
 			maxi(16, int(round(maxf(custom_minimum_size.x, custom_minimum_size.y) * 0.45)))
 		)
-	if cell.value == 7:
+	if _is_pixel_font_style():
+		_overlay_label.add_theme_color_override("font_color", _pixel_number_color(cell))
+	elif cell.value == 7:
 		_overlay_label.add_theme_color_override("font_color", Color(0.55, 0.12, 0.15))
-	elif _is_pixel_font_style():
-		if cell.locked:
-			_overlay_label.add_theme_color_override("font_color", Color(0.5, 0.53, 0.58))
-		else:
-			_overlay_label.add_theme_color_override("font_color", Color(0.1, 0.12, 0.16))
 	elif cell.locked:
 		_overlay_label.add_theme_color_override("font_color", Color(0.35, 0.38, 0.42))
 	else:

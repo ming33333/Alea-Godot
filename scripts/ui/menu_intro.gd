@@ -4,22 +4,18 @@ extends Control
 signal intro_finished
 
 const INTRO_CONFIG := preload("res://scripts/ui/intros/menu_intro_config.gd")
-const QUOTE_FADE_IN_SEC := 0.85
-const QUOTE_HOLD_SEC := 1.85
 const CURTAIN_REVEAL_SEC := 1.15
 const REVEAL_CLIP_PADDING := Vector2(48.0, 28.0)
 const IACTA_HOLD_SEC := 1.15
 const IACTA_FADE_OUT_SEC := 0.85
 const ALEA_SOLO_CENTER_SEC := 1.05
-const TITLE_HOLD_SEC := 0.85
+const TITLE_HOLD_SEC := 0.55
 const TITLE_RISE_SEC := 1.5
 const BACKDROP_FADE_SEC := 1.8
 
 @onready var _backdrop: ColorRect = %IntroBackdrop
 @onready var _text_viewport: SubViewportContainer = %IntroTextViewport
 @onready var _quote_box: VBoxContainer = %IntroQuoteBox
-@onready var _quote: Label = %IntroQuote
-@onready var _attribution: Label = %IntroAttribution
 @onready var _reveal_clip: Control = %IntroRevealClip
 @onready var _latin_row: HBoxContainer = %IntroLatinRow
 @onready var _iacta_part: Label = %IntroIactaPart
@@ -62,7 +58,6 @@ func _play_title_reveal(title_target: Label) -> void:
 	if title_target == null:
 		await _fade_out_backdrop()
 		return
-	await _play_caesar_quote()
 	await _curtain_reveal_alea_phrase(title_target)
 	await _play_alea_after_slide(title_target)
 	var end_global: Vector2 = await _resolve_title_end_global(title_target)
@@ -79,24 +74,8 @@ func _play_title_reveal(title_target: Label) -> void:
 	_get_backdrop().modulate.a = 1.0
 
 
-func _play_caesar_quote() -> void:
-	_reveal_clip.visible = false
-	_text_viewport.visible = false
-	_quote.text = "The die is cast"
-	_attribution.text = "— Julius Caesar"
-	_quote_box.visible = true
-	_quote_box.modulate = Color(1.0, 1.0, 1.0, 0.0)
-	_quote.modulate = Color.WHITE
-	_attribution.modulate = Color.WHITE
-	await get_tree().process_frame
-	var fade_in := create_tween()
-	fade_in.tween_property(_quote_box, "modulate:a", 1.0, QUOTE_FADE_IN_SEC)\
-		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	await fade_in.finished
-	await get_tree().create_timer(QUOTE_HOLD_SEC).timeout
-
-
 func _curtain_reveal_alea_phrase(title_target: Label) -> void:
+	_quote_box.visible = false
 	_attach_title_to_latin_row(title_target)
 	_iacta_part.text = " iacta est"
 	_iacta_part.visible = true
@@ -106,52 +85,18 @@ func _curtain_reveal_alea_phrase(title_target: Label) -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	_sync_reveal_clip_size()
-	_mount_quote_on_curtain()
 	_reveal_clip.visible = true
 	_reset_reveal_curtain()
 	var curtain := create_tween()
 	curtain.tween_property(_reveal_curtain, "position:x", _reveal_clip.size.x, CURTAIN_REVEAL_SEC)\
 		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	await curtain.finished
-	_restore_quote_box()
 	_reveal_curtain.visible = false
-
-
-func _mount_quote_on_curtain() -> void:
-	var quote_size: Vector2 = _quote_box.get_combined_minimum_size()
-	var clip_size: Vector2 = _reveal_clip.size
-	_quote_box.set_meta("intro_quote_parent", _quote_box.get_parent())
-	_quote_box.set_meta("intro_quote_index", _quote_box.get_index())
-	_quote_box.reparent(_reveal_curtain)
-	_quote_box.position = Vector2(
-		(clip_size.x - quote_size.x) * 0.5,
-		(clip_size.y - quote_size.y) * 0.5
-	)
-	_quote_box.size = quote_size
-	_quote_box.modulate = Color.WHITE
-	_quote_box.visible = true
-
-
-func _restore_quote_box() -> void:
-	var quote_parent: Node = _quote_box.get_meta("intro_quote_parent") as Node
-	if quote_parent != null:
-		var saved_index: int = int(_quote_box.get_meta("intro_quote_index", 0))
-		_quote_box.reparent(quote_parent, true)
-		if saved_index >= 0:
-			quote_parent.move_child(_quote_box, saved_index)
-		_quote_box.remove_meta("intro_quote_parent")
-		_quote_box.remove_meta("intro_quote_index")
-	_reset_quote_box()
 
 
 func _sync_reveal_clip_size() -> void:
 	var latin_size: Vector2 = _latin_row.get_combined_minimum_size()
-	var quote_size: Vector2 = _quote_box.get_combined_minimum_size()
-	var inner_size: Vector2 = Vector2(
-		maxf(latin_size.x, quote_size.x),
-		maxf(latin_size.y, quote_size.y)
-	)
-	var content_size: Vector2 = inner_size + REVEAL_CLIP_PADDING
+	var content_size: Vector2 = latin_size + REVEAL_CLIP_PADDING
 	_reveal_clip.custom_minimum_size = content_size
 	_reveal_clip.size = content_size
 	_latin_row.position = Vector2(
@@ -168,11 +113,6 @@ func _reset_reveal_curtain() -> void:
 	_reveal_curtain.visible = true
 	_reveal_curtain.position = Vector2.ZERO
 	_reveal_curtain.size = _reveal_clip.size
-
-
-func _reset_quote_box() -> void:
-	_quote_box.modulate = Color.WHITE
-	_quote_box.visible = false
 
 
 func _play_alea_after_slide(title_target: Label) -> void:

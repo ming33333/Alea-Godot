@@ -1,5 +1,6 @@
 extends Control
 
+const MENU_BG_COLOR := Color("#449394")
 const ORB_SIZE := 72.0
 const ORB_ABOVE_PILLAR_GAP := 2.0
 const ORB_SEATED_OVERLAP := 15.0
@@ -35,9 +36,24 @@ const CHAMPION_DIALOGUE_REPEAT_TEXT := (
 const WELCOME_DIALOGUE_TEXT := (
 	"Wow, you found us... Now you have the chance to become a dice master..."
 )
+const TUTORIAL_OFFER_TEXT := (
+	"Want to go through a quick tutorial?"
+)
+const TUTORIAL_DECLINE_TEXT := (
+	"OK, but the rules are in How to Play if you forget."
+)
+const TUTORIAL_GUIDE_TEXT := (
+	"Wonderful! Let's start with this first orb. Tap it when you are ready."
+)
 const PORTAL_UNLOCK_DIALOGUE_TEXT := (
 	"You have collected all the badges... now you are able to take the Dice Master Test."
 )
+const TUTORIAL_FIRST_ORB_ID := "vanilla"
+const TUTORIAL_ARROW_SIZE := 84.0
+const TUTORIAL_ARROW_GAP := 6.0
+const TUTORIAL_ARROW_BOB_SEC := 0.45
+const TUTORIAL_ARROW_BOB_PX := 10.0
+const TUTORIAL_ARROW_FLASH_SEC := 0.7
 const DIALOGUE_CHAR_SEC := 0.042
 const DIALOGUE_OPEN_PAUSE_SEC := 0.55
 const DIALOGUE_PUNCTUATION_PAUSE_SEC := 1.0
@@ -63,6 +79,8 @@ const PORTAL_REVEAL_SEC := 1.15
 const PORTAL_REVEAL_SHADER: Shader = preload("res://assets/shaders/portal_reveal.gdshader")
 const DEMO_TITLE_BOB_SEC := 0.42
 const DEMO_TITLE_SCALE_UP := 1.14
+const DEMO_SLAM_FROM_SCALE := 2.35
+const DEMO_SLAM_SEC := 0.32
 
 @onready var map_area: Control = %MapArea
 @onready var champion_portal: TextureButton = %ChampionPortal
@@ -77,6 +95,11 @@ const DEMO_TITLE_SCALE_UP := 1.14
 @onready var celebration_detail: Label = %CelebrationDetail
 @onready var champion_dialogue: PanelContainer = %ChampionDialogue
 @onready var champion_dialogue_body: Label = %ChampionDialogueBody
+@onready var dialogue_choice_row: HBoxContainer = %ChoiceRow
+@onready var tutorial_yes_btn: Button = %TutorialYes
+@onready var tutorial_no_btn: Button = %TutorialNo
+@onready var dialogue_continue_btn: Button = %Continue
+@onready var end_tutorial_btn: Button = %EndTutorial
 @onready var how_to_play_overlay: Control = %HowToPlayOverlay
 @onready var how_to_play_sections: VBoxContainer = %HowToPlaySections
 @onready var challenge_orb_tooltip: PanelContainer = %ChallengeOrbTooltip
@@ -120,10 +143,17 @@ var _river_fade_tween: Tween
 var _river_fade_overlay: ColorRect
 var _champion_intro_active: bool = false
 var _welcome_dialogue_active: bool = false
+var _tutorial_offer_active: bool = false
+var _tutorial_decline_active: bool = false
+var _tutorial_guide_active: bool = false
 var _portal_unlock_dialogue_active: bool = false
 var _dialogue_reveal_token: int = 0
+var _tutorial_arrow: TextureRect
+var _tutorial_arrow_tween: Tween
+var _dialogue_default_offsets: Dictionary = {}
 var _menu_intro_active: bool = false
 var _orb_build_pending: bool = false
+var _carousel: ChallengeDiceCarousel
 const MAX_ORB_BUILD_ATTEMPTS := 60
 const MAX_PORTAL_LAYOUT_ATTEMPTS := 40
 const MAX_CELEBRATION_PLAY_ATTEMPTS := 120
@@ -138,6 +168,7 @@ func _enter_tree() -> void:
 
 
 func _ready() -> void:
+	_apply_menu_background()
 	if _should_play_menu_intro():
 		_prepare_menu_intro_hidden()
 	DebugLog.alea_log("MainMenu", "========== MENU _ready ==========")
@@ -169,14 +200,138 @@ func _ready() -> void:
 		_finish_menu_ready()
 
 
-func _should_play_menu_intro() -> bool:
-	if (
-		GameState.skip_menu_intro
-		or AudioSettings.is_menu_intro_skipped()
-		or GameState.show_champion_celebration
-	):
+func _apply_menu_background() -> void:
+	# Clean solid teal — no cityscape or star field.
+	var bg := ColorRect.new()
+	bg.name = "MenuBackground"
+	bg.color = MENU_BG_COLOR
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(bg)
+	move_child(bg, 0)
+	_style_menu_action_buttons()
+	_style_title_flourish()
+	if river != null:
+		river.visible = false
+	# Hide leftovers if an older session created them.
+	for n in ["MenuCityscape", "MenuSparkles"]:
+		var node := get_node_or_null(n)
+		if node != null:
+			node.visible = false
+
+
+func _style_menu_action_buttons() -> void:
+	# Dark teal fill + cream pixel border (stepped corners, no AA).
+	var cream := Color("#F5EBD5")
+	var fill := Color("#2F5A5A")
+	var fill_hover := Color("#356363")
+	var fill_pressed := Color("#274C4C")
+	var normal := _make_pixel_menu_button_style(fill, cream)
+	var hover := _make_pixel_menu_button_style(fill_hover, cream)
+	var pressed := _make_pixel_menu_button_style(fill_pressed, cream)
+	for path in ["MenuActions/SettingsBtn", "MenuActions/HowToPlayBtn"]:
+		var btn: Button = get_node_or_null(path) as Button
+		if btn == null:
+			continue
+		btn.custom_minimum_size = Vector2(128, 40)
+		btn.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		btn.add_theme_stylebox_override("normal", normal)
+		btn.add_theme_stylebox_override("hover", hover)
+		btn.add_theme_stylebox_override("pressed", pressed)
+		btn.add_theme_color_override("font_color", cream)
+		btn.add_theme_color_override("font_hover_color", cream)
+		btn.add_theme_color_override("font_pressed_color", cream)
+
+
+func _make_pixel_menu_button_style(fill: Color, border: Color) -> StyleBoxTexture:
+	# Low-res rounded rect, nearest-scaled — borders read as chunky pixel steps.
+	const SRC := 16
+	const SCALE := 3
+	const R := 7.0
+	const BW := 2
+	var small := Image.create(SRC, SRC, false, Image.FORMAT_RGBA8)
+	small.fill(Color(0, 0, 0, 0))
+	for y in SRC:
+		for x in SRC:
+			var px: float = float(x) + 0.5
+			var py: float = float(y) + 0.5
+			if not _pixel_in_round_rect(px, py, 0.0, 0.0, float(SRC), float(SRC), R):
+				continue
+			var inner_r: float = maxf(0.0, R - float(BW))
+			var in_fill: bool = _pixel_in_round_rect(
+				px, py, float(BW), float(BW), float(SRC - BW), float(SRC - BW), inner_r
+			)
+			small.set_pixel(x, y, fill if in_fill else border)
+	small.resize(SRC * SCALE, SRC * SCALE, Image.INTERPOLATE_NEAREST)
+	var box := StyleBoxTexture.new()
+	box.texture = ImageTexture.create_from_image(small)
+	var m: float = 7.0 * float(SCALE)
+	box.texture_margin_left = m
+	box.texture_margin_top = m
+	box.texture_margin_right = m
+	box.texture_margin_bottom = m
+	box.axis_stretch_horizontal = StyleBoxTexture.AXIS_STRETCH_MODE_STRETCH
+	box.axis_stretch_vertical = StyleBoxTexture.AXIS_STRETCH_MODE_STRETCH
+	box.content_margin_left = 16
+	box.content_margin_right = 16
+	box.content_margin_top = 10
+	box.content_margin_bottom = 10
+	return box
+
+
+func _pixel_in_round_rect(
+	px: float, py: float, left: float, top: float, right: float, bottom: float, r: float
+) -> bool:
+	if px < left or px >= right or py < top or py >= bottom:
 		return false
-	return menu_intro != null or has_node("IntroOverlay")
+	var rr: float = minf(r, minf((right - left) * 0.5, (bottom - top) * 0.5))
+	var cx: float = clampf(px, left + rr, right - rr)
+	var cy: float = clampf(py, top + rr, bottom - rr)
+	return Vector2(px, py).distance_to(Vector2(cx, cy)) <= rr
+
+
+func _style_title_flourish() -> void:
+	if title_alea == null or title_block == null:
+		return
+	title_alea.add_theme_color_override("font_color", Color("#F5EBD5"))
+	if title_block.has_meta("flourish_ready"):
+		return
+	title_block.set_meta("flourish_ready", true)
+	var row: HBoxContainer = title_alea.get_parent() as HBoxContainer
+	if row == null:
+		return
+	var cream := Color("#F5EBD5")
+	var left := _make_title_rule(cream)
+	var right := _make_title_rule(cream)
+	row.add_child(left)
+	row.move_child(left, title_alea.get_index())
+	row.add_child(right)
+	# Sparkles beside the title.
+	for side in [-1, 1]:
+		var spark := Label.new()
+		spark.text = "+"
+		spark.add_theme_font_size_override("font_size", 16)
+		spark.add_theme_color_override("font_color", cream)
+		spark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		spark.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		if side < 0:
+			row.add_child(spark)
+			row.move_child(spark, left.get_index())
+		else:
+			row.add_child(spark)
+
+
+func _make_title_rule(cream: Color) -> ColorRect:
+	var rule := ColorRect.new()
+	rule.custom_minimum_size = Vector2(48, 3)
+	rule.color = cream
+	rule.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return rule
+
+
+func _should_play_menu_intro() -> bool:
+	return false
 
 
 func _prepare_menu_intro_hidden() -> void:
@@ -187,7 +342,7 @@ func _prepare_menu_intro_hidden() -> void:
 		title_block.z_index = TITLE_BLOCK_INTRO_Z
 	if title_alea != null:
 		title_alea.visible = false
-	if title_demo != null and not GameState.demo_mode:
+	if title_demo != null:
 		title_demo.visible = false
 	if menu_intro != null:
 		menu_intro.show_backdrop()
@@ -200,7 +355,7 @@ func _run_menu_boot_sequence() -> void:
 		_finish_menu_ready()
 		return
 	_menu_intro_active = false
-	_finish_menu_ready()
+	_finish_menu_ready(false)
 	await _cache_title_slot_for_intro()
 	await get_tree().process_frame
 	_menu_intro_active = true
@@ -214,18 +369,12 @@ func _run_menu_boot_sequence() -> void:
 			title_alea.top_level = false
 		title_alea.visible = true
 		title_alea.modulate = Color.WHITE
+	await _slam_demo_title()
 	_present_welcome_if_needed()
 
 
 func _present_welcome_if_needed() -> void:
-	if SaveService.has_seen_welcome():
-		return
-	if GameState.show_champion_celebration:
-		return
-	if _welcome_dialogue_active or _champion_intro_active:
-		return
-	_welcome_dialogue_active = true
-	_show_menu_dialogue(WELCOME_DIALOGUE_TEXT)
+	return
 
 
 func _cache_title_slot_for_intro() -> void:
@@ -240,9 +389,12 @@ func _cache_title_slot_for_intro() -> void:
 	title_alea.modulate = Color.WHITE
 
 
-func _finish_menu_ready() -> void:
+func _finish_menu_ready(setup_demo: bool = true) -> void:
 	_layout_deck_pillars()
-	_setup_demo_title()
+	if setup_demo:
+		_setup_demo_title()
+	elif title_demo != null:
+		title_demo.visible = false
 	if (
 		not GameState.pending_orb_completion_celebration.is_empty()
 		and GameState.pending_badge_award_fly
@@ -335,9 +487,34 @@ func _setup_demo_title() -> void:
 		title_demo.visible = false
 		return
 	title_demo.visible = true
-	title_demo.pivot_offset = title_demo.size * 0.5
-	title_demo.resized.connect(_layout_demo_title_pivot)
-	call_deferred("_layout_demo_title_pivot")
+	title_demo.modulate = Color.WHITE
+	title_demo.scale = Vector2.ONE
+	_layout_demo_title_pivot()
+	if not title_demo.resized.is_connected(_layout_demo_title_pivot):
+		title_demo.resized.connect(_layout_demo_title_pivot)
+	_start_demo_title_bob()
+
+
+func _slam_demo_title() -> void:
+	if title_demo == null or not GameState.demo_mode:
+		return
+	title_demo.visible = true
+	title_demo.modulate = Color.WHITE
+	await get_tree().process_frame
+	_layout_demo_title_pivot()
+	if not title_demo.resized.is_connected(_layout_demo_title_pivot):
+		title_demo.resized.connect(_layout_demo_title_pivot)
+	if _title_demo_tween != null and _title_demo_tween.is_valid():
+		_title_demo_tween.kill()
+	title_demo.scale = Vector2(DEMO_SLAM_FROM_SCALE, DEMO_SLAM_FROM_SCALE)
+	_title_demo_tween = create_tween()
+	_title_demo_tween.tween_property(
+		title_demo,
+		"scale",
+		Vector2.ONE,
+		DEMO_SLAM_SEC
+	).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	await _title_demo_tween.finished
 	_start_demo_title_bob()
 
 
@@ -347,7 +524,7 @@ func _layout_demo_title_pivot() -> void:
 
 
 func _start_demo_title_bob() -> void:
-	if title_demo == null:
+	if title_demo == null or not GameState.demo_mode:
 		return
 	if _title_demo_tween != null and _title_demo_tween.is_valid():
 		_title_demo_tween.kill()
@@ -386,6 +563,9 @@ func _layout_deck_pillars() -> void:
 	deck_pillars.offset_right = -DECK_PILLAR_SIDE_MARGIN
 	deck_pillars.offset_bottom = -bottom_gap
 	deck_pillars.offset_top = -(bottom_gap + DECK_PILLAR_HEIGHT)
+	# The challenge dice carousel replaces the orbs-on-pillars look. The pillars
+	# stay laid out (the champion portal positions itself from them) but unseen.
+	deck_pillars.modulate.a = 0.0
 	for child in deck_pillars.get_children():
 		if child is TextureRect:
 			var pillar := child as TextureRect
@@ -526,43 +706,12 @@ func _build_orbs() -> void:
 			DebugLog.log_error("MainMenu", "MapArea never laid out; orbs may not be clickable")
 		return
 	_orb_build_attempts = 0
-	for c in map_area.get_children():
-		if c.name.begins_with("Orb_"):
-			c.queue_free()
+	_ensure_carousel()
+	_refresh_carousel_states()
 	DebugLog.alea_log(
 		"MainMenu",
-		"building orbs in MapArea size=%s global_rect=%s"
-		% [map_area.size, map_area.get_global_rect()]
-	)
-	var pillar_idx := 0
-	var pending_id: String = GameState.pending_orb_completion_celebration
-	for challenge_orb in GameData.menu_challenge_orbs:
-		var gid: String = str(challenge_orb.get("id", ""))
-		if gid.is_empty():
-			continue
-		var defeated: bool = SaveService.has_badge(gid)
-		var celebrate_now: bool = defeated and gid == pending_id
-		var show_completed: bool = defeated and not celebrate_now
-		var orb := _make_orb(challenge_orb, pillar_idx, show_completed)
-		var base_pos := _orb_position_above_pillar(pillar_idx, show_completed)
-		orb.set_float_base(base_pos)
-		orb.configure_float(float(pillar_idx) * 0.85)
-		orb.set_completed(show_completed)
-		if show_completed:
-			orb.set_floating_enabled(false)
-		else:
-			orb.set_floating_enabled(true)
-		map_area.add_child(orb)
-		DebugLog.alea_log(
-			"MainMenu",
-			"orb %s pillar=%d pos=%s size=%s global_rect=%s"
-			% [gid, pillar_idx, orb.position, orb.size, orb.get_global_rect()]
-		)
-		pillar_idx += 1
-	DebugLog.alea_log(
-		"MainMenu",
-		"built %d orbs (map_area children=%d)"
-		% [GameData.menu_challenge_orbs.size(), map_area.get_child_count()]
+		"carousel ready with %d dice in MapArea size=%s"
+		% [GameData.menu_challenge_orbs.size(), map_area.size]
 	)
 	if not GameState.pending_orb_completion_celebration.is_empty():
 		_orb_completion_active = true
@@ -571,6 +720,45 @@ func _build_orbs() -> void:
 		call_deferred("_play_orb_completion_celebration_if_needed")
 	else:
 		_refresh_orb_idle_shine_schedule()
+	if _tutorial_guide_active or SaveService.is_tutorial_active():
+		_refresh_tutorial_orb_guide()
+
+
+func _ensure_carousel() -> void:
+	if _carousel != null and is_instance_valid(_carousel):
+		return
+	_carousel = ChallengeDiceCarousel.new()
+	_carousel.name = "ChallengeDiceCarousel"
+	_carousel.z_index = 3
+	map_area.add_child(_carousel)
+	_carousel.setup(GameData.menu_challenge_orbs)
+	_carousel.die_pressed.connect(_on_orb_pressed)
+	_carousel.selection_changed.connect(_on_carousel_selection_changed)
+
+
+func _refresh_carousel_states() -> void:
+	if _carousel == null:
+		return
+	var pending_id: String = GameState.pending_orb_completion_celebration
+	for challenge_orb in GameData.menu_challenge_orbs:
+		var gid: String = orb_id_str(challenge_orb)
+		if gid.is_empty():
+			continue
+		var defeated: bool = SaveService.has_badge(gid)
+		var celebrate_now: bool = defeated and gid == pending_id
+		_carousel.set_completed(gid, defeated and not celebrate_now)
+		_carousel.set_locked(gid, _is_orb_locked(gid))
+
+
+func _is_orb_locked(gid: String) -> bool:
+	return (
+		(GameState.demo_mode and not GameState.is_orb_playable(gid))
+		or _is_tutorial_orb_locked(gid)
+	)
+
+
+func _on_carousel_selection_changed(_gid: String) -> void:
+	_hide_challenge_orb_tooltip()
 
 
 func _setup_orb_idle_shine() -> void:
@@ -590,6 +778,9 @@ func _can_orb_idle_shine() -> bool:
 		and not _menu_intro_active
 		and not _champion_intro_active
 		and not _welcome_dialogue_active
+		and not _tutorial_offer_active
+		and not _tutorial_decline_active
+		and not _tutorial_guide_active
 		and not GameState.show_champion_celebration
 		and GameState.pending_orb_completion_celebration.is_empty()
 		and _badge_fly_reveal_orb_id.is_empty()
@@ -615,77 +806,19 @@ func _on_orb_idle_shine_timer() -> void:
 
 func _play_orb_idle_shine() -> void:
 	_orb_idle_shine_active = true
-	var orbs := _completed_menu_orbs()
-	if orbs.is_empty():
+	var ids: Array[String] = []
+	if _carousel != null:
+		ids = _carousel.get_completed_ids()
+	if ids.is_empty():
 		_orb_idle_shine_active = false
 		_refresh_orb_idle_shine_schedule()
 		return
-	var orb: PixelChallengeOrb = orbs[randi() % orbs.size()]
-	orb.play_idle_shine(ORB_IDLE_SHINE_DURATION_SEC)
+	_carousel.play_idle_shine(ids[randi() % ids.size()], ORB_IDLE_SHINE_DURATION_SEC)
 	var wait := get_tree().create_timer(ORB_IDLE_SHINE_DURATION_SEC)
 	await wait.timeout
 	_orb_idle_shine_active = false
 	if is_inside_tree():
 		_refresh_orb_idle_shine_schedule()
-
-
-func _completed_menu_orbs() -> Array[PixelChallengeOrb]:
-	var out: Array[PixelChallengeOrb] = []
-	if map_area == null:
-		return out
-	for child in map_area.get_children():
-		if child is PixelChallengeOrb and (child as PixelChallengeOrb).is_menu_completed():
-			out.append(child as PixelChallengeOrb)
-	return out
-
-
-func _orb_color_for_challenge_orb(challenge_orb_id: String) -> Color:
-	return GameData.get_challenge_orb_color(challenge_orb_id)
-
-
-func _orb_position_above_pillar(pillar_index: int, seated: bool = false) -> Vector2:
-	if deck_pillars == null or map_area == null:
-		return Vector2.ZERO
-	var pillars := deck_pillars.get_children()
-	if pillar_index < 0 or pillar_index >= pillars.size():
-		return Vector2.ZERO
-	var pillar := pillars[pillar_index] as Control
-	if pillar == null:
-		return Vector2.ZERO
-	var pillar_rect := pillar.get_global_rect()
-	var visible_top_y := pillar_rect.position.y + pillar_rect.size.y * (
-		PILLAR_TEXTURE_VISIBLE_TOP / PILLAR_TEXTURE_SRC_HEIGHT
-	)
-	var top_center_global := Vector2(pillar_rect.get_center().x, visible_top_y)
-	var local := map_area.get_global_transform_with_canvas().affine_inverse() * top_center_global
-	var gap: float = -ORB_SEATED_OVERLAP if seated else ORB_ABOVE_PILLAR_GAP
-	var orb_size: float = PixelChallengeOrb.display_size(seated, ORB_SIZE)
-	var pad_offset: float = (orb_size - ORB_SIZE) * 0.5
-	return Vector2(
-		local.x - orb_size * 0.5,
-		local.y - ORB_SIZE - gap - pad_offset
-	)
-
-
-func _make_orb(
-	challenge_orb: Dictionary, pillar_index: int, seated: bool = false
-) -> PixelChallengeOrb:
-	var gid: String = orb_id_str(challenge_orb)
-	var orb_size: float = PixelChallengeOrb.display_size(seated, ORB_SIZE)
-	var btn := PixelChallengeOrb.new()
-	btn.name = "Orb_%s" % gid
-	btn.z_index = 3 if seated else 2
-	btn.custom_minimum_size = Vector2(orb_size, orb_size)
-	btn.size = Vector2(orb_size, orb_size)
-	btn.set_orb_color(_orb_color_for_challenge_orb(gid))
-	btn.mouse_entered.connect(_on_orb_hover.bind(challenge_orb, btn))
-	btn.mouse_exited.connect(_on_orb_unhover.bind(challenge_orb))
-	btn.pressed.connect(_on_orb_pressed.bind(gid))
-	btn.set_meta("challenge_orb_id", gid)
-	btn.set_meta("pillar_index", pillar_index)
-	var demo_locked: bool = GameState.demo_mode and not GameState.is_orb_playable(gid)
-	btn.set_demo_locked(demo_locked)
-	return btn
 
 
 func _make_badge_icon(challenge_orb_id: String, earned: bool) -> TextureRect:
@@ -714,12 +847,16 @@ func _populate_badge_box_orb_tooltip(challenge_orb_id: String, earned: bool) -> 
 		tooltip_badge.visible = tooltip_badge.texture != null
 		tooltip_badge.modulate = Color.WHITE if earned else BADGE_SILHOUETTE_COLOR
 	tooltip_name.text = badge_name
+	tooltip_subtitle.visible = true
 	tooltip_subtitle.text = orb_name
+	tooltip_body.visible = true
 	if earned:
 		tooltip_body.text = "Earned by reaching level 8 in %s." % orb_name
 	else:
 		tooltip_body.text = "Reach level 8 in %s to earn this badge." % orb_name
-	tooltip_footer.text = str(challenge_orb.get("subtitle", ""))
+	if tooltip_footer != null:
+		tooltip_footer.visible = false
+		tooltip_footer.text = ""
 
 
 func _populate_badge_box_crown_tooltip(crown_index: int, earned: bool) -> void:
@@ -730,34 +867,23 @@ func _populate_badge_box_crown_tooltip(crown_index: int, earned: bool) -> void:
 		tooltip_badge.visible = tooltip_badge.texture != null
 		tooltip_badge.modulate = Color.WHITE if earned else BADGE_SILHOUETTE_COLOR
 	tooltip_name.text = "Dice Master Crown"
+	tooltip_subtitle.visible = true
 	tooltip_subtitle.text = combo_names
+	tooltip_body.visible = true
 	if earned:
 		tooltip_body.text = (
 			"Earned by winning the Dice Master Test against %s." % combo_names
 		)
-		tooltip_footer.text = "Win all three games in one run"
 	else:
 		tooltip_body.text = "Win the Dice Master Test against %s." % combo_names
-		tooltip_footer.text = "Crown locked"
+	if tooltip_footer != null:
+		tooltip_footer.visible = false
+		tooltip_footer.text = ""
 
 
-func _on_badge_box_icon_hover(icon: Control) -> void:
-	_hover_badge_box_icon = icon
-	_hover_challenge_orb_id = ""
-	if icon.has_meta("crown_index"):
-		_populate_badge_box_crown_tooltip(
-			int(icon.get_meta("crown_index")),
-			bool(icon.get_meta("crown_earned"))
-		)
-	elif icon.has_meta("challenge_orb_id"):
-		_populate_badge_box_orb_tooltip(
-			str(icon.get_meta("challenge_orb_id")),
-			bool(icon.get_meta("badge_earned"))
-		)
-	else:
-		return
-	challenge_orb_tooltip.visible = true
-	call_deferred("_position_tooltip_near_control", icon)
+func _on_badge_box_icon_hover(_icon: Control) -> void:
+	# Badge pop-up tooltips are intentionally disabled.
+	return
 
 
 func _on_badge_box_icon_unhover(icon: Control) -> void:
@@ -768,21 +894,29 @@ func _on_badge_box_icon_unhover(icon: Control) -> void:
 func _populate_tooltip(challenge_orb: Dictionary) -> void:
 	var gid: String = orb_id_str(challenge_orb)
 	var earned: bool = SaveService.has_badge(gid)
+	var grayed: bool = (
+		_is_tutorial_orb_locked(gid)
+		or (GameState.demo_mode and not GameState.is_orb_playable(gid))
+	)
 	if tooltip_badge:
 		tooltip_badge.texture = GameData.get_badge_texture(gid)
 		tooltip_badge.visible = tooltip_badge.texture != null
 		tooltip_badge.modulate = Color.WHITE if earned else BADGE_SILHOUETTE_COLOR
 	tooltip_name.text = str(challenge_orb.get("name", "Challenge Orb"))
-	tooltip_subtitle.text = str(challenge_orb.get("subtitle", ""))
-	tooltip_body.text = str(challenge_orb.get("description", ""))
-	var badge_label: String = "Badge earned" if earned else "Badge locked"
-	if GameState.demo_mode and not GameState.is_orb_playable(gid):
-		tooltip_footer.text = "Not in demo | full game unlocks all challenge orbs"
+	# Grayed orbs: title only. Always hide the footer status row.
+	if grayed:
+		tooltip_subtitle.visible = false
+		tooltip_subtitle.text = ""
+		tooltip_body.visible = false
+		tooltip_body.text = ""
 	else:
-		tooltip_footer.text = "%s | %s | click to play" % [
-			challenge_orb.get("badge_name", ""),
-			badge_label,
-		]
+		tooltip_subtitle.visible = true
+		tooltip_subtitle.text = str(challenge_orb.get("subtitle", ""))
+		tooltip_body.visible = true
+		tooltip_body.text = str(challenge_orb.get("description", ""))
+	if tooltip_footer != null:
+		tooltip_footer.visible = false
+		tooltip_footer.text = ""
 
 
 func _on_orb_hover(challenge_orb: Dictionary, orb: Control) -> void:
@@ -813,7 +947,9 @@ func _on_championship_hover() -> void:
 	if tooltip_badge:
 		tooltip_badge.visible = false
 	tooltip_name.text = "Dice Master Test"
+	tooltip_subtitle.visible = true
 	tooltip_subtitle.text = "Portal to the ultimate challenge"
+	tooltip_body.visible = true
 	if SaveService.has_any_crown() and SaveService.has_unearned_crown():
 		tooltip_body.text = (
 			"Pick your powers, then choose which crown challenge to face. "
@@ -828,7 +964,9 @@ func _on_championship_hover() -> void:
 			"Enter the portal to face three random games. "
 			+ "Win all three to earn your first crown."
 		)
-	tooltip_footer.text = "All challenge orb badges earned | click to enter"
+	if tooltip_footer != null:
+		tooltip_footer.visible = false
+		tooltip_footer.text = ""
 	challenge_orb_tooltip.visible = true
 	call_deferred("_position_tooltip_near_control", champion_portal)
 
@@ -866,11 +1004,10 @@ func _position_tooltip_near_control(anchor: Control) -> void:
 	challenge_orb_tooltip.position = Vector2(x, y)
 
 
-func _find_orb(challenge_orb_id: String) -> PixelChallengeOrb:
-	if map_area == null or challenge_orb_id.is_empty():
+func _find_orb(challenge_orb_id: String) -> Control:
+	if _carousel == null or challenge_orb_id.is_empty():
 		return null
-	var node := map_area.get_node_or_null("Orb_%s" % challenge_orb_id)
-	return node as PixelChallengeOrb
+	return _carousel.get_die_anchor(challenge_orb_id)
 
 
 func _play_orb_completion_celebration_if_needed() -> void:
@@ -886,7 +1023,7 @@ func _play_orb_completion_celebration_if_needed() -> void:
 			return
 		call_deferred("_play_orb_completion_celebration_if_needed")
 		return
-	var orb: PixelChallengeOrb = _find_orb(orb_id)
+	var orb: Control = _find_orb(orb_id)
 	if orb == null:
 		_celebration_play_attempts += 1
 		if _celebration_play_attempts >= MAX_CELEBRATION_PLAY_ATTEMPTS:
@@ -907,7 +1044,7 @@ func _play_orb_completion_celebration_if_needed() -> void:
 	_run_orb_completion_celebration(orb, orb_id)
 
 
-func _run_orb_completion_celebration(orb: PixelChallengeOrb, orb_id: String) -> void:
+func _run_orb_completion_celebration(orb: Control, orb_id: String) -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	if not is_instance_valid(orb):
@@ -917,67 +1054,31 @@ func _run_orb_completion_celebration(orb: PixelChallengeOrb, orb_id: String) -> 
 		_finish_orb_completion_celebration()
 		return
 	await get_tree().create_timer(ORB_COMPLETION_START_DELAY_SEC).timeout
-	if not is_instance_valid(orb):
+	if not is_instance_valid(orb) or _carousel == null:
 		_finish_orb_completion_celebration()
 		return
 	GameState.pending_orb_completion_celebration = ""
+	# Bring the freshly beaten die to the front, then let it light up.
+	_carousel.select_id(orb_id, true, true)
+	await get_tree().create_timer(ORB_COMPLETION_PAUSE_SEC + 0.45).timeout
+	if not is_instance_valid(orb) or _carousel == null:
+		_finish_orb_completion_celebration()
+		return
 	_play_orb_completion_sfx()
-	var pillar_idx: int = int(orb.get_meta("pillar_index", 0))
-	var hover_base: Vector2 = _orb_position_above_pillar(pillar_idx, false)
-	var seated_base: Vector2 = _orb_position_above_pillar(pillar_idx, true)
-	var completed_size: float = PixelChallengeOrb.display_size(true, ORB_SIZE)
-	orb.set_display_diameter(ORB_SIZE)
-	orb.set_completed(false)
-	orb.set_float_base(hover_base)
-	orb.set_floating_enabled(true)
-	orb.z_index = 4
-	await _wait_for_orb_bob_rest(orb)
-	if not is_instance_valid(orb):
-		_finish_orb_completion_celebration()
-		return
-	await get_tree().create_timer(ORB_COMPLETION_PAUSE_SEC).timeout
-	if not is_instance_valid(orb):
-		_finish_orb_completion_celebration()
-		return
-	orb.set_floating_enabled(false)
-	orb.snap_to_float_rest()
-	if _orb_completion_tween != null and _orb_completion_tween.is_valid():
-		_orb_completion_tween.kill()
-	_orb_completion_tween = create_tween()
-	_orb_completion_tween.tween_property(orb, "position", seated_base, ORB_COMPLETION_DROP_SEC)\
-		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
-	await _orb_completion_tween.finished
-	if not is_instance_valid(orb):
-		_finish_orb_completion_celebration()
-		return
-	orb.position = seated_base
-	orb.set_float_base(seated_base)
-	orb.set_display_diameter(ORB_SIZE)
-	orb.set_glow_ramp(0.0)
-	orb.set_completed(true)
-	orb.z_index = 3
+	_carousel.set_completed(orb_id, true)
+	_carousel.set_glow_ramp(orb_id, 0.0)
 	var glow := create_tween()
-	glow.set_parallel(true)
 	glow.tween_method(
 		func(ramp: float) -> void:
-			if is_instance_valid(orb):
-				orb.set_glow_ramp(ramp),
+			if _carousel != null and is_instance_valid(_carousel):
+				_carousel.set_glow_ramp(orb_id, ramp),
 		0.0,
 		1.0,
 		ORB_COMPLETION_GLOW_RAMP_SEC
 	).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	glow.tween_method(
-		func(diameter: float) -> void:
-			if is_instance_valid(orb):
-				orb.set_display_diameter(diameter),
-		ORB_SIZE,
-		completed_size,
-		ORB_COMPLETION_GLOW_RAMP_SEC
-	).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	await glow.finished
-	if is_instance_valid(orb):
-		orb.set_glow_ramp(1.0)
-		orb.set_display_diameter(completed_size)
+	if _carousel != null and is_instance_valid(_carousel):
+		_carousel.set_glow_ramp(orb_id, 1.0)
 	DebugLog.alea_log("MainMenu", "orb completion celebration finished for %s" % orb_id)
 	var should_reveal_portal := (
 		not GameState.demo_mode
@@ -986,21 +1087,10 @@ func _run_orb_completion_celebration(orb: PixelChallengeOrb, orb_id: String) -> 
 	)
 	if should_reveal_portal:
 		GameState.request_portal_reveal()
-	if GameState.pending_badge_award_fly and SaveService.has_badge(orb_id):
-		_badge_fly_reveal_orb_id = orb_id
-		_refresh_badges()
-		await _play_badge_award_fly(orb, orb_id)
+	# Badge chest removed — skip fly-into-box; completion is shown on the carousel die.
+	GameState.pending_badge_award_fly = false
+	_badge_fly_reveal_orb_id = ""
 	_finish_orb_completion_celebration()
-
-
-func _wait_for_orb_bob_rest(orb: PixelChallengeOrb) -> void:
-	var frames: int = 0
-	var max_frames: int = int(ceil(ORB_COMPLETION_SETTLE_MAX_SEC * 60.0))
-	while is_instance_valid(orb) and frames < max_frames:
-		if orb.is_bob_near_rest():
-			return
-		frames += 1
-		await get_tree().process_frame
 
 
 func _finish_orb_completion_celebration() -> void:
@@ -1119,6 +1209,9 @@ func _on_orb_pressed(challenge_orb_id: String) -> void:
 	if not GameState.is_orb_playable(challenge_orb_id):
 		_log_challenge_orb_click("SKIPPED", challenge_orb_id, "demo locked")
 		return
+	if _is_tutorial_orb_locked(challenge_orb_id):
+		_log_challenge_orb_click("SKIPPED", challenge_orb_id, "tutorial locked")
+		return
 	_click_seq += 1
 	_log_challenge_orb_click("PRESSED", challenge_orb_id, "launching challenge orb")
 	_hide_challenge_orb_tooltip()
@@ -1131,6 +1224,9 @@ func _launch_challenge_orb(challenge_orb_id: String) -> void:
 		return
 	if not GameState.is_orb_playable(challenge_orb_id):
 		_log_challenge_orb_click("SKIPPED", challenge_orb_id, "demo locked")
+		return
+	if _is_tutorial_orb_locked(challenge_orb_id):
+		_log_challenge_orb_click("SKIPPED", challenge_orb_id, "tutorial locked")
 		return
 	if _launching:
 		_log_challenge_orb_click("SKIPPED", challenge_orb_id, "launch already in progress")
@@ -1222,27 +1318,11 @@ func _badges_row_width() -> float:
 
 
 func _update_badge_box() -> void:
-	if badge_box_wrap == null or badge_box_btn == null or badge_slide_clip == null:
-		return
-	var has_badges: bool = _has_badge_collection()
-	badge_box_wrap.visible = has_badges
-	if not has_badges:
-		return
-	badge_box_btn.custom_minimum_size = Vector2(BADGE_BOX_SIZE, BADGE_BOX_SIZE)
-	badge_slide_clip.custom_minimum_size.y = BADGE_BOX_SIZE
-	if _badge_box_open:
-		badge_box_btn.texture_normal = OPENED_BOX_TEX
-		badge_box_btn.tooltip_text = "Click to close your badge box"
-		badge_box_btn.disabled = _badge_box_animating
-		badge_box_btn.focus_mode = Control.FOCUS_ALL
-		_reset_badge_icon_alpha()
-		_set_badge_slide_width(_badges_row_width(), false)
-	else:
-		badge_box_btn.texture_normal = CLOSED_BOX_TEX
-		badge_box_btn.tooltip_text = "Click to open your badge box"
-		badge_box_btn.disabled = _badge_box_animating
-		badge_box_btn.focus_mode = Control.FOCUS_ALL
-		_set_badge_slide_width(0.0, false)
+	# Chest / badge drawer removed from the menu.
+	if badge_box_wrap != null:
+		badge_box_wrap.visible = false
+	if badge_block != null:
+		badge_block.visible = false
 
 
 func _set_badge_slide_width(
@@ -1417,20 +1497,25 @@ func _begin_champion_return_sequence() -> void:
 	_show_champion_dialogue(GameState.pending_champion_first_crown)
 
 
-func _show_menu_dialogue(body_text: String) -> void:
+func _show_menu_dialogue(body_text: String, with_backdrop: bool = true) -> void:
 	_ensure_celebration_backdrop()
-	_celebration_backdrop.visible = true
+	_cache_dialogue_default_layout()
+	_restore_dialogue_center_layout()
+	if _celebration_backdrop != null:
+		_celebration_backdrop.visible = with_backdrop
 	if champion_dialogue != null:
 		champion_dialogue.visible = true
 		champion_dialogue.z_index = 50
 		champion_dialogue.mouse_filter = Control.MOUSE_FILTER_STOP
 	if celebration != null:
 		celebration.visible = false
-	move_child(_celebration_backdrop, get_child_count() - 1)
+	if with_backdrop and _celebration_backdrop != null:
+		move_child(_celebration_backdrop, get_child_count() - 1)
 	if champion_dialogue != null:
 		move_child(champion_dialogue, get_child_count() - 1)
 	if champion_dialogue_body != null:
 		champion_dialogue_body.text = ""
+	_set_dialogue_mode("continue")
 	_set_dialogue_continue_enabled(false)
 	_reveal_menu_dialogue(body_text)
 
@@ -1467,7 +1552,14 @@ func _reveal_menu_dialogue(body_text: String) -> void:
 		_stop_menu_dialogue_audio()
 		return
 	_stop_menu_dialogue_audio()
-	_set_dialogue_continue_enabled(true)
+	if _tutorial_offer_active:
+		_set_dialogue_choice_enabled(true)
+	elif _tutorial_guide_active:
+		if end_tutorial_btn != null:
+			end_tutorial_btn.disabled = false
+			end_tutorial_btn.modulate.a = 1.0
+	else:
+		_set_dialogue_continue_enabled(true)
 
 
 func _await_dialogue_beat(delay: float, token: int) -> bool:
@@ -1500,9 +1592,7 @@ func _dot_is_in_ellipsis(body_text: String, dot_index: int) -> bool:
 
 
 func _dialogue_continue_button() -> Button:
-	if champion_dialogue == null:
-		return null
-	return champion_dialogue.get_node_or_null("VBox/Continue") as Button
+	return dialogue_continue_btn
 
 
 func _set_dialogue_continue_enabled(enabled: bool) -> void:
@@ -1511,6 +1601,74 @@ func _set_dialogue_continue_enabled(enabled: bool) -> void:
 		return
 	btn.disabled = not enabled
 	btn.modulate.a = 1.0 if enabled else 0.42
+
+
+func _set_dialogue_choice_enabled(enabled: bool) -> void:
+	for btn in [tutorial_yes_btn, tutorial_no_btn]:
+		if btn == null:
+			continue
+		btn.disabled = not enabled
+		btn.modulate.a = 1.0 if enabled else 0.42
+
+
+func _set_dialogue_mode(mode: String) -> void:
+	var show_choice: bool = mode == "choice"
+	var show_continue: bool = mode == "continue"
+	var show_end: bool = mode == "guide"
+	if dialogue_choice_row != null:
+		dialogue_choice_row.visible = show_choice
+	if dialogue_continue_btn != null:
+		dialogue_continue_btn.visible = show_continue
+	if end_tutorial_btn != null:
+		end_tutorial_btn.visible = show_end
+		end_tutorial_btn.disabled = false
+		end_tutorial_btn.modulate.a = 1.0
+
+
+func _cache_dialogue_default_layout() -> void:
+	if champion_dialogue == null or not _dialogue_default_offsets.is_empty():
+		return
+	_dialogue_default_offsets = {
+		"offset_left": champion_dialogue.offset_left,
+		"offset_top": champion_dialogue.offset_top,
+		"offset_right": champion_dialogue.offset_right,
+		"offset_bottom": champion_dialogue.offset_bottom,
+		"anchor_left": champion_dialogue.anchor_left,
+		"anchor_top": champion_dialogue.anchor_top,
+		"anchor_right": champion_dialogue.anchor_right,
+		"anchor_bottom": champion_dialogue.anchor_bottom,
+	}
+
+
+func _restore_dialogue_center_layout() -> void:
+	if champion_dialogue == null or _dialogue_default_offsets.is_empty():
+		return
+	champion_dialogue.anchor_left = float(_dialogue_default_offsets.get("anchor_left", 0.5))
+	champion_dialogue.anchor_top = float(_dialogue_default_offsets.get("anchor_top", 0.5))
+	champion_dialogue.anchor_right = float(_dialogue_default_offsets.get("anchor_right", 0.5))
+	champion_dialogue.anchor_bottom = float(_dialogue_default_offsets.get("anchor_bottom", 0.5))
+	champion_dialogue.offset_left = float(_dialogue_default_offsets.get("offset_left", -220.0))
+	champion_dialogue.offset_top = float(_dialogue_default_offsets.get("offset_top", -72.0))
+	champion_dialogue.offset_right = float(_dialogue_default_offsets.get("offset_right", 220.0))
+	champion_dialogue.offset_bottom = float(_dialogue_default_offsets.get("offset_bottom", 72.0))
+	champion_dialogue.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	champion_dialogue.grow_vertical = Control.GROW_DIRECTION_BOTH
+
+
+func _place_dialogue_for_tutorial_guide() -> void:
+	if champion_dialogue == null:
+		return
+	_cache_dialogue_default_layout()
+	champion_dialogue.anchor_left = 0.5
+	champion_dialogue.anchor_top = 1.0
+	champion_dialogue.anchor_right = 0.5
+	champion_dialogue.anchor_bottom = 1.0
+	champion_dialogue.offset_left = -240.0
+	champion_dialogue.offset_top = -168.0
+	champion_dialogue.offset_right = 240.0
+	champion_dialogue.offset_bottom = -18.0
+	champion_dialogue.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	champion_dialogue.grow_vertical = Control.GROW_DIRECTION_BEGIN
 
 
 func _stop_menu_dialogue_audio() -> void:
@@ -1527,16 +1685,220 @@ func _hide_champion_dialogue() -> void:
 	_dialogue_reveal_token += 1
 	_stop_menu_dialogue_audio()
 	_set_dialogue_continue_enabled(true)
+	_set_dialogue_choice_enabled(true)
+	_set_dialogue_mode("continue")
+	_restore_dialogue_center_layout()
 	if champion_dialogue != null:
 		champion_dialogue.visible = false
 		champion_dialogue.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
+func _present_tutorial_offer() -> void:
+	_tutorial_offer_active = true
+	_show_menu_dialogue(TUTORIAL_OFFER_TEXT)
+	_set_dialogue_mode("choice")
+	_set_dialogue_choice_enabled(false)
+
+
+func _begin_tutorial_guide(play_voice: bool = true) -> void:
+	_tutorial_offer_active = false
+	_tutorial_decline_active = false
+	_tutorial_guide_active = true
+	SaveService.mark_tutorial_offer_seen()
+	SaveService.set_tutorial_active(true)
+	_ensure_celebration_backdrop()
+	if _celebration_backdrop != null:
+		_celebration_backdrop.visible = false
+	if celebration != null:
+		celebration.visible = false
+	_place_dialogue_for_tutorial_guide()
+	if champion_dialogue != null:
+		champion_dialogue.visible = true
+		champion_dialogue.z_index = 50
+		champion_dialogue.mouse_filter = Control.MOUSE_FILTER_STOP
+		move_child(champion_dialogue, get_child_count() - 1)
+	_set_dialogue_mode("guide")
+	if play_voice:
+		if champion_dialogue_body != null:
+			champion_dialogue_body.text = ""
+		_reveal_menu_dialogue(TUTORIAL_GUIDE_TEXT)
+	elif champion_dialogue_body != null:
+		champion_dialogue_body.text = TUTORIAL_GUIDE_TEXT
+	_refresh_tutorial_orb_guide()
+
+
+func _end_tutorial_guide() -> void:
+	_tutorial_guide_active = false
+	SaveService.set_tutorial_active(false)
+	SaveService.mark_tutorial_offer_seen()
+	_clear_tutorial_arrow()
+	_hide_champion_dialogue()
+	if _celebration_backdrop != null:
+		_celebration_backdrop.visible = false
+	_schedule_build_orbs()
+
+
+func _is_tutorial_active() -> bool:
+	return false
+
+
+func _is_tutorial_orb_locked(challenge_orb_id: String) -> bool:
+	if not _is_tutorial_active():
+		return false
+	return challenge_orb_id != TUTORIAL_FIRST_ORB_ID
+
+
+func _find_orb_by_id(challenge_orb_id: String) -> Control:
+	return _find_orb(challenge_orb_id)
+
+
+func _refresh_tutorial_orb_guide() -> void:
+	if not _is_tutorial_active():
+		_clear_tutorial_arrow()
+		return
+	_tutorial_guide_active = true
+	if _carousel != null:
+		for challenge_orb in GameData.menu_challenge_orbs:
+			var gid: String = orb_id_str(challenge_orb)
+			_carousel.set_locked(gid, _is_orb_locked(gid))
+		_carousel.select_id(TUTORIAL_FIRST_ORB_ID, false, true)
+	_show_tutorial_arrow_over_first_orb()
+
+
+func _show_tutorial_arrow_over_first_orb() -> void:
+	if map_area == null:
+		return
+	var orb: Control = _find_orb_by_id(TUTORIAL_FIRST_ORB_ID)
+	if orb == null:
+		_clear_tutorial_arrow()
+		return
+	if _tutorial_arrow == null or not is_instance_valid(_tutorial_arrow):
+		_tutorial_arrow = TextureRect.new()
+		_tutorial_arrow.name = "TutorialArrow"
+		_tutorial_arrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_tutorial_arrow.z_index = 8
+		PixelIconArt.apply_texture_rect(_tutorial_arrow, "arrow_down", int(TUTORIAL_ARROW_SIZE))
+	if _tutorial_arrow.get_parent() != orb:
+		if _tutorial_arrow.get_parent() != null:
+			_tutorial_arrow.reparent(orb)
+		else:
+			orb.add_child(_tutorial_arrow)
+	_layout_tutorial_arrow(orb)
+	_start_tutorial_arrow_bob()
+
+
+func _layout_tutorial_arrow(orb: Control) -> void:
+	if _tutorial_arrow == null or orb == null:
+		return
+	_tutorial_arrow.pivot_offset = Vector2(TUTORIAL_ARROW_SIZE * 0.5, TUTORIAL_ARROW_SIZE * 0.5)
+	_tutorial_arrow.position = Vector2(
+		orb.size.x * 0.5 - TUTORIAL_ARROW_SIZE * 0.5,
+		-TUTORIAL_ARROW_SIZE - TUTORIAL_ARROW_GAP
+	)
+	_tutorial_arrow.visible = true
+
+
+func _start_tutorial_arrow_bob() -> void:
+	if _tutorial_arrow == null:
+		return
+	if _tutorial_arrow_tween != null and _tutorial_arrow_tween.is_valid():
+		_tutorial_arrow_tween.kill()
+	var base_y: float = -TUTORIAL_ARROW_SIZE - TUTORIAL_ARROW_GAP
+	_tutorial_arrow.position.y = base_y
+	_tutorial_arrow.modulate = Color.WHITE
+	_tutorial_arrow_tween = create_tween().set_loops()
+	_tutorial_arrow_tween.set_parallel(true)
+	_tutorial_arrow_tween.tween_property(
+		_tutorial_arrow,
+		"position:y",
+		base_y - TUTORIAL_ARROW_BOB_PX,
+		TUTORIAL_ARROW_BOB_SEC
+	).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_tutorial_arrow_tween.tween_property(
+		_tutorial_arrow,
+		"modulate:a",
+		0.35,
+		TUTORIAL_ARROW_FLASH_SEC
+	).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_tutorial_arrow_tween.chain()
+	_tutorial_arrow_tween.set_parallel(true)
+	_tutorial_arrow_tween.tween_property(
+		_tutorial_arrow,
+		"position:y",
+		base_y,
+		TUTORIAL_ARROW_BOB_SEC
+	).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_tutorial_arrow_tween.tween_property(
+		_tutorial_arrow,
+		"modulate:a",
+		1.0,
+		TUTORIAL_ARROW_FLASH_SEC
+	).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+
+func _clear_tutorial_arrow() -> void:
+	if _tutorial_arrow_tween != null and _tutorial_arrow_tween.is_valid():
+		_tutorial_arrow_tween.kill()
+	_tutorial_arrow_tween = null
+	if _tutorial_arrow != null and is_instance_valid(_tutorial_arrow):
+		_tutorial_arrow.queue_free()
+	_tutorial_arrow = null
+
+
+func _on_tutorial_yes_pressed() -> void:
+	if not _tutorial_offer_active:
+		return
+	if tutorial_yes_btn != null and tutorial_yes_btn.disabled:
+		return
+	_begin_tutorial_guide(true)
+
+
+func _on_tutorial_no_pressed() -> void:
+	if not _tutorial_offer_active:
+		return
+	if tutorial_no_btn != null and tutorial_no_btn.disabled:
+		return
+	_tutorial_offer_active = false
+	_tutorial_decline_active = true
+	SaveService.mark_tutorial_offer_seen()
+	SaveService.set_tutorial_active(false)
+	_show_menu_dialogue(TUTORIAL_DECLINE_TEXT)
+
+
+func _on_end_tutorial_pressed() -> void:
+	if not _tutorial_guide_active and not SaveService.is_tutorial_active():
+		return
+	_confirm_end_tutorial()
+
+
+func _confirm_end_tutorial() -> void:
+	var dialog := ConfirmationDialog.new()
+	dialog.title = "End tutorial?"
+	dialog.dialog_text = "Are you sure you want to end the tutorial early?"
+	dialog.ok_button_text = "End tutorial"
+	dialog.cancel_button_text = "Keep going"
+	dialog.confirmed.connect(func() -> void:
+		_end_tutorial_guide()
+		dialog.queue_free()
+	)
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.close_requested.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered()
+
+
 func _on_champion_dialogue_dismiss() -> void:
+	if _tutorial_offer_active or _tutorial_guide_active:
+		return
 	_hide_champion_dialogue()
 	if _welcome_dialogue_active:
 		_welcome_dialogue_active = false
 		SaveService.mark_welcome_seen()
+		if _celebration_backdrop != null:
+			_celebration_backdrop.visible = false
+		return
+	if _tutorial_decline_active:
+		_tutorial_decline_active = false
 		if _celebration_backdrop != null:
 			_celebration_backdrop.visible = false
 		return
@@ -1622,23 +1984,8 @@ func _get_badge_icon(challenge_orb_id: String) -> TextureRect:
 
 
 func _ensure_badge_box_open_for_award() -> void:
-	if badge_box_btn == null or badge_slide_clip == null:
-		return
-	var target_w: float = _badges_row_width()
-	_size_badges_row()
-	_reset_badge_icon_alpha()
-	if _badge_box_open and is_equal_approx(badge_slide_clip.custom_minimum_size.x, target_w):
-		return
-	_badge_box_open = true
-	SaveService.set_badge_box_open(true)
-	badge_box_btn.texture_normal = OPENED_BOX_TEX
-	badge_box_btn.tooltip_text = "Click to close your badge box"
-	badge_box_btn.disabled = true
-	if is_equal_approx(badge_slide_clip.custom_minimum_size.x, target_w):
-		return
-	await _await_badge_slide_width(target_w, false, false)
-	if badge_box_btn != null:
-		badge_box_btn.disabled = _badge_box_animating
+	# Badge chest removed from the menu.
+	return
 
 
 func _await_badge_slide_width(
@@ -1877,26 +2224,14 @@ func _hide_champion_celebration() -> void:
 
 
 func _on_celebration_dismiss() -> void:
-	var crown_idx: int = GameState.pending_champion_crown_index
-	var fly_center: Vector2 = Vector2.ZERO
-	var should_fly: bool = (
-		crown_idx > 0
-		and celebration_icon != null
-		and is_instance_valid(celebration_icon)
-	)
-	if should_fly:
-		fly_center = celebration_icon.get_global_rect().get_center()
 	GameState.show_champion_celebration = false
 	GameState.pending_champion_first_crown = false
 	GameState.pending_champion_opponents = []
 	GameState.pending_champion_crown_index = 1
 	_hide_champion_dialogue()
 	_hide_champion_celebration()
-	if should_fly:
-		if _crown_fly_reveal_index <= 0:
-			_crown_fly_reveal_index = crown_idx
-			_refresh_badges()
-		await _play_crown_award_fly(fly_center, crown_idx)
+	# Crown fly-into-chest removed with the badge box.
+	_crown_fly_reveal_index = 0
 	_refresh_champion_crown_art()
 	_refresh_badges()
 

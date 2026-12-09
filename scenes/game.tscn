@@ -1,13 +1,8 @@
-[gd_scene load_steps=8 format=3 uid="uid://c8k2gameplaceholder"]
+[gd_scene load_steps=6 format=3 uid="uid://c8k2gameplaceholder"]
 
 [ext_resource type="Script" path="res://scripts/game.gd" id="1_game"]
-[ext_resource type="Texture2D" path="res://assets/textures/dice_board.png" id="2_board"]
 [ext_resource type="Script" path="res://scripts/ui/draggable_panel.gd" id="4_drag"]
 [ext_resource type="Script" path="res://scripts/ui/level_up_peek_outline.gd" id="5_peek"]
-
-[sub_resource type="AtlasTexture" id="AtlasTexture_dice_board_tile"]
-atlas = ExtResource("2_board")
-region = Rect2(124, 130, 264, 258)
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_modal_card"]
 bg_color = Color(1, 1, 1, 1)
@@ -40,19 +35,19 @@ content_margin_right = 16.0
 content_margin_bottom = 10.0
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_hud_stats"]
-bg_color = Color(0.96, 0.97, 0.99, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.84, 0.87, 0.92, 1)
-corner_radius_top_left = 15
-corner_radius_top_right = 15
-corner_radius_bottom_right = 15
-corner_radius_bottom_left = 15
-shadow_color = Color(0, 0, 0, 0.06)
-shadow_size = 6
-shadow_offset = Vector2(0, 3)
+bg_color = Color(0.78, 0.86, 0.8, 1)
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color(0.22, 0.28, 0.24, 1)
+corner_radius_top_left = 40
+corner_radius_top_right = 40
+corner_radius_bottom_right = 40
+corner_radius_bottom_left = 40
+shadow_color = Color(0, 0, 0, 0.12)
+shadow_size = 0
+shadow_offset = Vector2(0, 2)
 content_margin_left = 6.0
 content_margin_top = 6.0
 content_margin_right = 6.0
@@ -85,13 +80,13 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 theme_override_constants/margin_left = 16
-theme_override_constants/margin_top = 12
+theme_override_constants/margin_top = 20
 theme_override_constants/margin_right = 16
 theme_override_constants/margin_bottom = 12
 
 [node name="VBox" type="VBoxContainer" parent="Margin"]
 layout_mode = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 4
 
 [node name="Header" type="VBoxContainer" parent="Margin/VBox"]
 layout_mode = 2
@@ -120,8 +115,8 @@ alignment = 1
 [node name="ChallengeOrbLabel" type="Label" parent="Margin/VBox/Header/TopRow/TopCenter/ChallengeOrbTitleWrap"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.12, 0.16, 0.24, 1)
-theme_override_font_sizes/font_size = 47
+theme_override_colors/font_color = Color(0.960784, 0.921569, 0.835294, 1)
+theme_override_font_sizes/font_size = 64
 text = "Challenge Orb"
 horizontal_alignment = 1
 vertical_alignment = 1
@@ -132,7 +127,7 @@ custom_minimum_size = Vector2(48, 2)
 layout_mode = 2
 size_flags_horizontal = 4
 mouse_filter = 2
-color = Color(0.12, 0.16, 0.24, 1)
+color = Color(0.960784, 0.921569, 0.835294, 1)
 
 [node name="TopBalance" type="Control" parent="Margin/VBox/Header/TopRow"]
 custom_minimum_size = Vector2(76, 0)
@@ -147,12 +142,12 @@ unique_name_in_owner = true
 layout_mode = 2
 custom_minimum_size = Vector2(501, 0)
 size_flags_horizontal = 4
-theme_override_constants/separation = 6
+theme_override_constants/separation = 0
 alignment = 1
 
 [node name="StatsBar" type="PanelContainer" parent="Margin/VBox/Center/BoardColumn"]
 unique_name_in_owner = true
-clip_contents = true
+clip_contents = false
 layout_mode = 2
 custom_minimum_size = Vector2(501, 0)
 size_flags_horizontal = 4
@@ -167,7 +162,7 @@ theme_override_constants/margin_bottom = 12
 
 [node name="StatsRow" type="HBoxContainer" parent="Margin/VBox/Center/BoardColumn/StatsBar/StatsMargin"]
 layout_mode = 2
-theme_override_constants/separation = 18
+theme_override_constants/separation = 12
 alignment = 1
 
 [node name="LevelGroup" type="HBoxContainer" parent="Margin/VBox/Center/BoardColumn/StatsBar/StatsMargin/StatsRow"]
@@ -195,11 +190,11 @@ theme_override_colors/font_color = Color(0.12, 0.18, 0.32, 1)
 theme_override_font_sizes/font_size = 23
 text = "Level 1"
 
-[node name="StatsSep1" type="Label" parent="Margin/VBox/Center/BoardColumn/StatsBar/StatsMargin/StatsRow"]
+[node name="StatsSep1" type="ColorRect" parent="Margin/VBox/Center/BoardColumn/StatsBar/StatsMargin/StatsRow"]
+custom_minimum_size = Vector2(2, 18)
 layout_mode = 2
-theme_override_colors/font_color = Color(0.78, 0.82, 0.88, 1)
-theme_override_font_sizes/font_size = 23
-text = "|"
+size_flags_vertical = 4
+color = Color(0.18, 0.22, 0.2, 0.7)
 
 [node name="HeartsGroup" type="HBoxContainer" parent="Margin/VBox/Center/BoardColumn/StatsBar/StatsMargin/StatsRow"]
 unique_name_in_owner = true
@@ -218,33 +213,33 @@ stretch_mode = 5
 [node name="HeartsCount" type="Label" parent="Margin/VBox/Center/BoardColumn/StatsBar/StatsMargin/StatsRow/HeartsGroup"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.14, 0.2, 1)
+theme_override_colors/font_color = Color(0.1, 0.12, 0.16, 1)
 theme_override_font_sizes/font_size = 23
 text = "3"
 
-[node name="StatsSep2" type="Label" parent="Margin/VBox/Center/BoardColumn/StatsBar/StatsMargin/StatsRow"]
+[node name="StatsSep2" type="ColorRect" parent="Margin/VBox/Center/BoardColumn/StatsBar/StatsMargin/StatsRow"]
+custom_minimum_size = Vector2(2, 18)
 layout_mode = 2
-theme_override_colors/font_color = Color(0.78, 0.82, 0.88, 1)
-theme_override_font_sizes/font_size = 23
-text = "|"
+size_flags_vertical = 4
+color = Color(0.18, 0.22, 0.2, 0.7)
 
 [node name="SwitchesLabel" type="Label" parent="Margin/VBox/Center/BoardColumn/StatsBar/StatsMargin/StatsRow"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.28, 0.34, 0.46, 1)
+theme_override_colors/font_color = Color(0.1, 0.12, 0.16, 1)
 theme_override_font_sizes/font_size = 23
 text = "Switch 5/5"
 
-[node name="StatsSep3" type="Label" parent="Margin/VBox/Center/BoardColumn/StatsBar/StatsMargin/StatsRow"]
+[node name="StatsSep3" type="ColorRect" parent="Margin/VBox/Center/BoardColumn/StatsBar/StatsMargin/StatsRow"]
+custom_minimum_size = Vector2(2, 18)
 layout_mode = 2
-theme_override_colors/font_color = Color(0.78, 0.82, 0.88, 1)
-theme_override_font_sizes/font_size = 23
-text = "|"
+size_flags_vertical = 4
+color = Color(0.18, 0.22, 0.2, 0.7)
 
 [node name="RerollsLabel" type="Label" parent="Margin/VBox/Center/BoardColumn/StatsBar/StatsMargin/StatsRow"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.28, 0.34, 0.46, 1)
+theme_override_colors/font_color = Color(0.1, 0.12, 0.16, 1)
 theme_override_font_sizes/font_size = 23
 text = "Reroll 15/15"
 
@@ -254,8 +249,9 @@ custom_minimum_size = Vector2(501, 501)
 layout_mode = 2
 size_flags_horizontal = 4
 
-[node name="BoardBackdrop" type="NinePatchRect" parent="Margin/VBox/Center/BoardColumn/GridBoard"]
+[node name="BoardBackdrop" type="Panel" parent="Margin/VBox/Center/BoardColumn/GridBoard"]
 unique_name_in_owner = true
+texture_filter = 1
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -263,12 +259,6 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
-texture = SubResource("AtlasTexture_dice_board_tile")
-texture_filter = 0
-patch_margin_left = 78
-patch_margin_top = 78
-patch_margin_right = 78
-patch_margin_bottom = 96
 
 [node name="BoardMargin" type="MarginContainer" parent="Margin/VBox/Center/BoardColumn/GridBoard"]
 unique_name_in_owner = true
@@ -279,7 +269,7 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 theme_override_constants/margin_left = 21
-theme_override_constants/margin_top = 21
+theme_override_constants/margin_top = 121
 theme_override_constants/margin_right = 21
 theme_override_constants/margin_bottom = 21
 
@@ -307,7 +297,7 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 theme_override_constants/margin_left = 4
-theme_override_constants/margin_top = 2
+theme_override_constants/margin_top = 22
 theme_override_constants/margin_right = 4
 theme_override_constants/margin_bottom = 4
 
@@ -1178,24 +1168,6 @@ layout_mode = 2
 theme_override_colors/font_color = Color(0.12, 0.14, 0.2, 1)
 theme_override_font_sizes/font_size = 26
 text = "Restart level?"
-horizontal_alignment = 1
-
-[node name="RestartBody" type="Label" parent="ModalRestartConfirm/Center/Card/CardMargin/VBox"]
-unique_name_in_owner = true
-layout_mode = 2
-custom_minimum_size = Vector2(380, 0)
-theme_override_colors/font_color = Color(0.3, 0.34, 0.42, 1)
-theme_override_font_sizes/font_size = 15
-text = "Restarting costs 1 heart."
-horizontal_alignment = 1
-autowrap_mode = 3
-
-[node name="RestartHearts" type="Label" parent="ModalRestartConfirm/Center/Card/CardMargin/VBox"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_colors/font_color = Color(0.55, 0.12, 0.18, 1)
-theme_override_font_sizes/font_size = 15
-text = "Hearts 3 -> 2 after restart"
 horizontal_alignment = 1
 
 [node name="BtnRow" type="HBoxContainer" parent="ModalRestartConfirm/Center/Card/CardMargin/VBox"]

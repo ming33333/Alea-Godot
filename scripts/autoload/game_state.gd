@@ -17,10 +17,10 @@ var pending_badge_award_fly: bool = false
 var pending_portal_reveal: bool = false
 var skip_menu_intro: bool = false
 
-## Set `true` for demo builds — only Vanilla and Safari Snap are playable.
-var demo_mode: bool = false
+## Set `true` for demo builds — only Vanilla and Step Up are playable.
+var demo_mode: bool = true
 
-const _DEMO_ORB_IDS: Array[String] = ["vanilla", "countdownOne"]
+const _DEMO_ORB_IDS: Array[String] = ["vanilla", "orderedReroll"]
 
 
 func is_orb_playable(challenge_orb_id: String) -> bool:

@@ -19,12 +19,12 @@ const LAYOUT_PATH := "res://data/challenge_orb_menu_layout.json"
 const TOURNAMENT_PATH := "res://data/tournament.json"
 
 const CHALLENGE_ORB_COLORS: Dictionary = {
-	"vanilla": Color(0.52, 0.68, 0.54, 0.9),
-	"orderedReroll": Color(0.55, 0.62, 0.78, 0.9),
-	"countdownOne": Color(0.85, 0.68, 0.42, 0.9),
-	"countdownAll": Color(0.50, 0.66, 0.72, 0.9),
-	"twoSlots": Color(0.65, 0.55, 0.72, 0.9),
-	"middleStraight": Color(0.80, 0.52, 0.44, 0.9),
+	"vanilla": Color("#BD7054"),
+	"orderedReroll": Color("#B89A5C"),
+	"countdownOne": Color("#D49A96"),
+	"countdownAll": Color("#704B63"),
+	"twoSlots": Color("#A5AD8C"),
+	"middleStraight": Color("#B9633E"),
 }
 const CHALLENGE_ORB_FALLBACK_COLOR := Color(0.62, 0.60, 0.58, 0.9)
 const CHALLENGE_ORB_BACKGROUND_LIGHTEN := 0.28

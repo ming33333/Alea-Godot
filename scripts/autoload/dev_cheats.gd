@@ -75,6 +75,8 @@ func _save_persisted_unlock() -> void:
 
 
 func is_active() -> bool:
+	if _demo_blocks_cheats():
+		return false
 	if cheats_locked:
 		return false
 	if unlocked:
@@ -85,6 +87,8 @@ func is_active() -> bool:
 
 
 func try_unlock(raw: String) -> bool:
+	if _demo_blocks_cheats():
+		return false
 	var code: String = _normalize_code(raw)
 	if code.is_empty():
 		return false
@@ -122,6 +126,8 @@ func reset_saved_state() -> void:
 
 
 func feed_typed_key(key_unicode: int) -> bool:
+	if _demo_blocks_cheats():
+		return false
 	if key_unicode == 0:
 		return false
 	var ch: String = char(key_unicode)
@@ -153,7 +159,16 @@ func _is_code_char(ch: String) -> bool:
 	return (c >= 97 and c <= 122) or (c >= 48 and c <= 57)
 
 
+func _demo_blocks_cheats() -> bool:
+	var state := get_node_or_null("/root/GameState")
+	if state == null:
+		return false
+	return bool(state.get("demo_mode"))
+
+
 func get_status_text() -> String:
+	if _demo_blocks_cheats():
+		return ""
 	if cheats_locked:
 		return "Dev cheats locked. Enter a code below to unlock."
 	if is_active():

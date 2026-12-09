@@ -63,7 +63,19 @@ func _populate_dice_sound_options() -> void:
 
 
 func _refresh_cheat_ui() -> void:
-	cheat_status.text = DevCheats.get_status_text()
+	var show_cheats: bool = not GameState.demo_mode
+	var section: Node = get_node_or_null("Margin/Scroll/VBox/CheatSection")
+	var row: Node = get_node_or_null("Margin/Scroll/VBox/CheatRow")
+	var lock_btn: Node = get_node_or_null("Margin/Scroll/VBox/CheatLock")
+	if section is CanvasItem:
+		(section as CanvasItem).visible = show_cheats
+	if row is CanvasItem:
+		(row as CanvasItem).visible = show_cheats
+	if lock_btn is CanvasItem:
+		(lock_btn as CanvasItem).visible = show_cheats
+	if cheat_status != null:
+		cheat_status.visible = show_cheats
+		cheat_status.text = DevCheats.get_status_text()
 
 
 func _on_volume_changed(v: float) -> void:

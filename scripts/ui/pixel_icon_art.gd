@@ -66,6 +66,12 @@ static func _build(icon_id: String) -> ImageTexture:
 			_draw_close(img)
 		"arrow_right":
 			_draw_arrow_right(img)
+		"arrow_down":
+			_draw_arrow_down(img)
+		"carousel_left":
+			_draw_carousel_arrow(img, true)
+		"carousel_right":
+			_draw_carousel_arrow(img, false)
 		_:
 			_draw_fallback(img)
 	return ImageTexture.create_from_image(img)
@@ -248,6 +254,34 @@ static func _draw_arrow_right(img: Image) -> void:
 		var half: int = mini(y - 8, 15 - y)
 		for dx in range(half + 1):
 			_px(img, 14 + dx, y, ink)
+
+
+static func _draw_carousel_arrow(img: Image, pointing_left: bool) -> void:
+	var gold := Color("#F5EBD5")
+	var shine := Color("#FFF8EC")
+	for y in range(SIZE):
+		for x in range(SIZE):
+			var t: float = absf(float(y) - 11.5) / 8.0
+			if t > 1.0:
+				continue
+			var x_min: int = 5 + int(round(t * 11.0))
+			if x < x_min or x > 18 or y < 3 or y > 20:
+				continue
+			var sx: int = (SIZE - 1 - x) if not pointing_left else x
+			var col: Color = shine if (y < 8 and x > 10) else gold
+			_px(img, sx, y, col)
+
+
+static func _draw_arrow_down(img: Image) -> void:
+	var ink := Color(0.95, 0.82, 0.35, 1)
+	_fill_rect(img, 11, 4, 12, 13, ink)
+	for col in range(24):
+		var x: int = col
+		if x < 8 or x > 15:
+			continue
+		var half: int = mini(x - 8, 15 - x)
+		for dy in range(half + 1):
+			_px(img, x, 14 + dy, ink)
 
 
 static func _draw_close(img: Image) -> void:
